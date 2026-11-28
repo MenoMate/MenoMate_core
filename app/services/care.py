@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.care_consent import CareConsent
 from app.models.device import Device
 from app.services.ai_context import build_care_context
 from app.services.ai_provider import MockAIProvider, get_ai_provider
@@ -444,11 +445,29 @@ async def handle_care_interaction(
 
     provider = get_ai_provider()
 
+    # Authoritative server-side consent enforcement (fail-closed):
+    # client-supplied flags can narrow allowed categories, never widen or grant.
+    consent_stmt = select(CareConsent).where(CareConsent.user_id == user_id)
+    consent_res = await db.execute(consent_stmt)
+    consent_row = consent_res.scalar_one_or_none()
+
+    server_granted = bool(consent_row and consent_row.consent_granted)
+    server_categories = (
+        list(consent_row.allowed_categories or []) if server_granted else []
+    )
+    if server_granted and allowed_categories is not None:
+        client_set = set(allowed_categories)
+        effective_categories: Optional[List[str]] = [
+            c for c in server_categories if c in client_set
+        ]
+    else:
+        effective_categories = server_categories if server_granted else []
+
     llm_context, llm_facts = apply_care_consent_filter(
         context,
         composed.facts,
-        consent_granted=consent_granted,
-        allowed_categories=allowed_categories,
+        consent_granted=server_granted,
+        allowed_categories=effective_categories,
         is_mock_provider=isinstance(provider, MockAIProvider),
     )
 

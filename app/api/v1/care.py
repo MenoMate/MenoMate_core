@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import desc, select
@@ -6,8 +7,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_user
 from app.db.session import get_db
+from app.models.care_consent import CareConsent
 from app.models.care_memory import CareMemory
-from app.schemas.care import CareInteractionRequest, CareInteractionResponse
+from app.schemas.care import (
+    CareConsentResponse,
+    CareConsentUpdateRequest,
+    CareInteractionRequest,
+    CareInteractionResponse,
+)
 from app.schemas.care_memory import (
     CareMemoryResponse,
     CareMemoryUpdate,
@@ -63,6 +70,84 @@ async def get_personal_insights(
         pain_trend=ctx.pain_trend,
         device_preference_summary=ctx.device_preference_summary,
         tracking_completeness=ctx.tracking_completeness,
+    )
+
+
+@router.get(
+    "/consent",
+    response_model=CareConsentResponse,
+    summary="Retrieve the authenticated user's Care AI data-sharing consent",
+)
+async def get_care_consent(
+    current_user_id: uuid.UUID = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CareConsentResponse:
+    stmt = select(CareConsent).where(CareConsent.user_id == current_user_id)
+    res = await db.execute(stmt)
+    row = res.scalar_one_or_none()
+    if row is None:
+        return CareConsentResponse(
+            consent_granted=False,
+            allowed_categories=[],
+            consent_version="v1",
+        )
+    return CareConsentResponse(
+        consent_granted=bool(row.consent_granted),
+        allowed_categories=list(row.allowed_categories or []),
+        consent_version=row.consent_version,
+        updated_at=row.updated_at,
+        revoked_at=row.revoked_at,
+    )
+
+
+@router.put(
+    "/consent",
+    response_model=CareConsentResponse,
+    summary="Update or revoke Care AI data-sharing consent",
+)
+async def update_care_consent(
+    payload: CareConsentUpdateRequest,
+    current_user_id: uuid.UUID = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CareConsentResponse:
+    await get_or_create_profile(db, current_user_id)
+    now = datetime.now(timezone.utc)
+    stmt = select(CareConsent).where(CareConsent.user_id == current_user_id)
+    res = await db.execute(stmt)
+    row = res.scalar_one_or_none()
+
+    categories = (
+        list(dict.fromkeys(payload.allowed_categories))
+        if payload.consent_granted
+        else []
+    )
+    revoked_at = None if payload.consent_granted else now
+
+    if row is None:
+        row = CareConsent(
+            user_id=current_user_id,
+            consent_granted=payload.consent_granted,
+            allowed_categories=categories,
+            consent_version=payload.consent_version,
+            updated_at=now,
+            revoked_at=revoked_at,
+        )
+        db.add(row)
+    else:
+        row.consent_granted = payload.consent_granted
+        row.allowed_categories = categories
+        row.consent_version = payload.consent_version
+        row.updated_at = now
+        row.revoked_at = revoked_at
+
+    await db.commit()
+    await db.refresh(row)
+    return CareConsentResponse(
+        consent_granted=bool(row.consent_granted),
+        allowed_categories=list(row.allowed_categories or []),
+        consent_version=row.consent_version,
+        updated_at=row.updated_at,
+        revoked_at=row.revoked_at,
     )
 
 

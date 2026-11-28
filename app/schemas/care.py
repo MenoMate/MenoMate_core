@@ -1,3 +1,4 @@
+from datetime import datetime
 from enum import Enum
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
@@ -84,3 +85,17 @@ class CareInteractionResponse(BaseModel):
         default_factory=list,
         description="Evidence-backed personal pattern insights relevant to the response.",
     )
+
+
+class CareConsentResponse(BaseModel):
+    consent_granted: bool = False
+    allowed_categories: List[CareDataCategory] = Field(default_factory=list)
+    consent_version: str = "v1"
+    updated_at: Optional[datetime] = None
+    revoked_at: Optional[datetime] = None
+
+
+class CareConsentUpdateRequest(BaseModel):
+    consent_granted: bool
+    allowed_categories: List[CareDataCategory] = Field(default_factory=list)
+    consent_version: str = Field(default="v1", max_length=32)

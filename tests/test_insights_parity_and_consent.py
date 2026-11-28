@@ -7,6 +7,10 @@ import pytest
 from app.schemas.care import CareIntentEnum
 from app.services.care import apply_care_consent_filter, handle_care_interaction
 from app.services.pattern_engine import analyze_user_patterns
+from app.main import app
+from app.core.security import get_current_user
+from app.models.care_consent import CareConsent
+from app.models.care_memory import CareMemory
 from app.models.cycle import Cycle
 from app.models.daily_log import DailyLog
 from app.models.profile import Profile
@@ -182,31 +186,111 @@ async def test_handle_care_interaction_enforces_consent_before_external_llm(
     db_session.add(DailyLog(user_id=user_id, log_date=today, pain=6, mood='["tired"]'))
     await db_session.commit()
 
-    # 1. Consent NOT granted -> external provider receives zero personal records
-    await handle_care_interaction(
+    # 1. No CareConsent row -> fail closed even if client sends consent_granted=True
+    res1 = await handle_care_interaction(
         db=db_session,
         user_id=user_id,
         intent=CareIntentEnum.symptom_insight,
         user_message="Why do I feel tired and crampy?",
-        consent_granted=False,
+        consent_granted=True,
     )
+    assert res1["response_text"]
     assert len(recorder.calls) == 1
     sent_ctx = recorder.calls[0]["context"]
     assert "frequent_symptoms" not in sent_ctx
     assert "cycle_day" not in sent_ctx
     assert "recent_therapy_sessions" not in sent_ctx
 
-    # 2. Consent granted for ["cycles"] only -> cycle_day present, daily_logs & device stripped
+    # 2. Server CareConsent granted for ["cycles"] only (memories & daily_logs excluded)
+    db_session.add(
+        CareMemory(
+            user_id=user_id,
+            category="care_preference",
+            key="tone",
+            value="brief",
+        )
+    )
+    db_session.add(
+        CareConsent(
+            user_id=user_id,
+            consent_granted=True,
+            allowed_categories=["cycles"],
+        )
+    )
+    await db_session.commit()
+
     await handle_care_interaction(
         db=db_session,
         user_id=user_id,
         intent=CareIntentEnum.symptom_insight,
         user_message="How does my cycle relate to symptoms?",
         consent_granted=True,
-        allowed_categories=["cycles"],
+        allowed_categories=["cycles", "daily_logs", "memories"],
     )
     assert len(recorder.calls) == 2
     sent_ctx2 = recorder.calls[1]["context"]
     assert "cycle_day" in sent_ctx2
     assert "frequent_symptoms" not in sent_ctx2
     assert "recent_therapy_sessions" not in sent_ctx2
+    assert "memories" not in sent_ctx2
+
+    # 3. Cross-user isolation: another user without consent still gets zero personal records
+    other_user = uuid.uuid4()
+    db_session.add(Profile(user_id=other_user, name="Bob", timezone="UTC"))
+    await db_session.commit()
+    await handle_care_interaction(
+        db=db_session,
+        user_id=other_user,
+        intent=CareIntentEnum.symptom_insight,
+        user_message="Tell me about my cycle",
+        consent_granted=True,
+    )
+    assert len(recorder.calls) == 3
+    assert "cycle_day" not in recorder.calls[2]["context"]
+
+
+@pytest.mark.asyncio
+async def test_care_consent_api_lifecycle_and_revocation(async_client, db_session):
+    user_id = uuid.uuid4()
+    other_id = uuid.uuid4()
+    db_session.add(Profile(user_id=user_id, name="Alice", timezone="UTC"))
+    db_session.add(Profile(user_id=other_id, name="Bob", timezone="UTC"))
+    await db_session.commit()
+
+    app.dependency_overrides[get_current_user] = lambda: user_id
+
+    # Default fail-closed
+    r0 = await async_client.get("/api/v1/care/consent")
+    assert r0.status_code == 200
+    assert r0.json()["consent_granted"] is False
+    assert r0.json()["allowed_categories"] == []
+
+    # Grant selected categories
+    r1 = await async_client.put(
+        "/api/v1/care/consent",
+        json={"consent_granted": True, "allowed_categories": ["cycles", "memories"]},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["consent_granted"] is True
+    assert r1.json()["allowed_categories"] == ["cycles", "memories"]
+    assert r1.json()["revoked_at"] is None
+
+    # Cross-user isolation
+    app.dependency_overrides[get_current_user] = lambda: other_id
+    r_other = await async_client.get("/api/v1/care/consent")
+    assert r_other.status_code == 200
+    assert r_other.json()["consent_granted"] is False
+    assert r_other.json()["allowed_categories"] == []
+
+    # Revoke for user_id
+    app.dependency_overrides[get_current_user] = lambda: user_id
+    r2 = await async_client.put(
+        "/api/v1/care/consent",
+        json={"consent_granted": False, "allowed_categories": ["cycles"]},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["consent_granted"] is False
+    assert r2.json()["allowed_categories"] == []
+    assert r2.json()["revoked_at"] is not None
+
+    app.dependency_overrides.clear()
