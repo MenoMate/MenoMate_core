@@ -110,6 +110,8 @@ async def upsert_daily_log(
     # supplied calendar date is preserved exactly (never shifted).
     today = await user_today_for(db, current_user_id)
     log_date = payload.log_date or today
+    if log_date > today:
+        raise HTTPException(status_code=400, detail="log_date cannot be in the future")
 
     # Find existing daily log for (user_id, log_date)
     stmt = (

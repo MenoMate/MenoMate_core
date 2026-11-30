@@ -1,8 +1,16 @@
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 import pytest
 from httpx import AsyncClient
 
 from tests.conftest import ANOTHER_USER_ID, TEST_USER_ID
+
+
+LOG_TEST_INSTANT = datetime(2026, 9, 14, 0, 30, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def freeze_user_clock(monkeypatch):
+    monkeypatch.setattr("app.services.timezone._utcnow", lambda: LOG_TEST_INSTANT)
 
 
 @pytest.mark.asyncio
@@ -19,7 +27,7 @@ async def test_get_supported_symptoms(async_client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_create_and_upsert_daily_log_with_symptoms(async_client: AsyncClient, auth_headers: dict):
-    today = str(date.today())
+    today = str(LOG_TEST_INSTANT.date())
     payload = {
         "log_date": today,
         "pain": 6,
@@ -72,7 +80,7 @@ async def test_create_and_upsert_daily_log_with_symptoms(async_client: AsyncClie
 @pytest.mark.asyncio
 async def test_patch_log_clear_optional_field(async_client: AsyncClient, auth_headers: dict):
     # Create log with notes and mood
-    today = str(date.today())
+    today = str(LOG_TEST_INSTANT.date())
     create_res = await async_client.post(
         "/api/v1/logs",
         headers=auth_headers,
@@ -136,7 +144,7 @@ async def test_log_validation_constraints(async_client: AsyncClient, auth_header
 async def test_cross_user_log_isolation(
     async_client: AsyncClient, auth_headers: dict, other_user_auth_headers: dict
 ):
-    target_date = str(date.today() - timedelta(days=5))
+    target_date = str(LOG_TEST_INSTANT.date() - timedelta(days=5))
     # User 1 creates a log
     await async_client.post(
         "/api/v1/logs",
@@ -157,8 +165,8 @@ async def test_cross_user_log_isolation(
 
 @pytest.mark.asyncio
 async def test_query_logs_date_range(async_client: AsyncClient, auth_headers: dict):
-    d1 = date.today() - timedelta(days=2)
-    d2 = date.today() - timedelta(days=1)
+    d1 = LOG_TEST_INSTANT.date() - timedelta(days=2)
+    d2 = LOG_TEST_INSTANT.date() - timedelta(days=1)
 
     await async_client.post(
         "/api/v1/logs",
@@ -182,8 +190,8 @@ async def test_query_logs_date_range(async_client: AsyncClient, auth_headers: di
 
 @pytest.mark.asyncio
 async def test_query_logs_inverted_date_range_rejected(async_client: AsyncClient, auth_headers: dict):
-    d1 = date.today() - timedelta(days=2)
-    d2 = date.today() - timedelta(days=5)
+    d1 = LOG_TEST_INSTANT.date() - timedelta(days=2)
+    d2 = LOG_TEST_INSTANT.date() - timedelta(days=5)
 
     # Inverted: start_date (2 days ago) > end_date (5 days ago)
     res = await async_client.get(
@@ -217,7 +225,7 @@ async def test_symptom_catalog_ids_stable(async_client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_symptom_payload_validation(async_client: AsyncClient, auth_headers: dict):
-    day = date.today() - timedelta(days=1)
+    day = LOG_TEST_INSTANT.date() - timedelta(days=1)
     bad_id = await async_client.post(
         "/api/v1/logs", headers=auth_headers,
         json={"log_date": str(day), "pain": 3,
@@ -236,7 +244,7 @@ async def test_symptom_payload_validation(async_client: AsyncClient, auth_header
 async def test_symptom_severity_and_discharge_round_trip(
     async_client: AsyncClient, auth_headers: dict
 ):
-    day = date.today() - timedelta(days=1)
+    day = LOG_TEST_INSTANT.date() - timedelta(days=1)
     res = await async_client.post(
         "/api/v1/logs", headers=auth_headers,
         json={
@@ -267,8 +275,8 @@ async def test_symptom_severity_and_discharge_round_trip(
 
 @pytest.mark.asyncio
 async def test_pain_null_vs_zero_semantics(async_client: AsyncClient, auth_headers: dict):
-    d_null = date.today() - timedelta(days=3)
-    d_zero = date.today() - timedelta(days=2)
+    d_null = LOG_TEST_INSTANT.date() - timedelta(days=3)
+    d_zero = LOG_TEST_INSTANT.date() - timedelta(days=2)
 
     omitted = await async_client.post(
         "/api/v1/logs", headers=auth_headers,
@@ -303,21 +311,21 @@ async def test_recent_pain_avg_excludes_unset(
         "/api/v1/onboarding/complete", headers=auth_headers,
         json={
             "name": "Pain Avg",
-            "last_period_start": str(date.today() - timedelta(days=5)),
-            "last_period_end": str(date.today() - timedelta(days=2)),
+            "last_period_start": str(LOG_TEST_INSTANT.date() - timedelta(days=5)),
+            "last_period_end": str(LOG_TEST_INSTANT.date() - timedelta(days=2)),
         },
     )
     await async_client.post(
         "/api/v1/logs", headers=auth_headers,
-        json={"log_date": str(date.today() - timedelta(days=3)), "mood": ["calm"]},
+        json={"log_date": str(LOG_TEST_INSTANT.date() - timedelta(days=3)), "mood": ["calm"]},
     )
     await async_client.post(
         "/api/v1/logs", headers=auth_headers,
-        json={"log_date": str(date.today() - timedelta(days=2)), "pain": 6},
+        json={"log_date": str(LOG_TEST_INSTANT.date() - timedelta(days=2)), "pain": 6},
     )
     await async_client.post(
         "/api/v1/logs", headers=auth_headers,
-        json={"log_date": str(date.today() - timedelta(days=1)), "pain": 0},
+        json={"log_date": str(LOG_TEST_INSTANT.date() - timedelta(days=1)), "pain": 0},
     )
     summary = await get_current_cycle_summary(db_session, TEST_USER_ID)
     assert summary["recent_pain_avg"] == 3.0
@@ -334,7 +342,7 @@ async def test_recent_pain_avg_excludes_unset(
 
 @pytest.mark.asyncio
 async def test_mood_multi_round_trip(async_client: AsyncClient, auth_headers: dict):
-    day = date.today() - timedelta(days=1)
+    day = LOG_TEST_INSTANT.date() - timedelta(days=1)
     res = await async_client.post(
         "/api/v1/logs", headers=auth_headers,
         json={"log_date": str(day), "mood": ["happy", "calm", "happy"]},
@@ -349,7 +357,7 @@ async def test_mood_multi_round_trip(async_client: AsyncClient, auth_headers: di
 
 @pytest.mark.asyncio
 async def test_mood_empty_list_means_unset(async_client: AsyncClient, auth_headers: dict):
-    day = date.today() - timedelta(days=1)
+    day = LOG_TEST_INSTANT.date() - timedelta(days=1)
     res = await async_client.post(
         "/api/v1/logs", headers=auth_headers,
         json={"log_date": str(day), "mood": []},
@@ -362,7 +370,7 @@ async def test_mood_empty_list_means_unset(async_client: AsyncClient, auth_heade
 async def test_mood_invalid_item_rejected(async_client: AsyncClient, auth_headers: dict):
     res = await async_client.post(
         "/api/v1/logs", headers=auth_headers,
-        json={"log_date": str(date.today() - timedelta(days=1)), "mood": ["calm", "ecstatic_joy"]},
+        json={"log_date": str(LOG_TEST_INSTANT.date() - timedelta(days=1)), "mood": ["calm", "ecstatic_joy"]},
     )
     assert res.status_code == 422
 
@@ -370,7 +378,7 @@ async def test_mood_invalid_item_rejected(async_client: AsyncClient, auth_header
 @pytest.mark.asyncio
 async def test_discharge_vocabulary_accepted(async_client: AsyncClient, auth_headers: dict):
     for i, value in enumerate(["sticky", "creamy", "watery", "slippery"]):
-        day = date.today() - timedelta(days=1 + i)
+        day = LOG_TEST_INSTANT.date() - timedelta(days=1 + i)
         res = await async_client.post(
             "/api/v1/logs", headers=auth_headers,
             json={"log_date": str(day), "discharge": value},
@@ -386,7 +394,7 @@ async def test_discharge_legacy_values_rejected_on_write(
     for legacy in ["none", "light", "moderate", "heavy"]:
         res = await async_client.post(
             "/api/v1/logs", headers=auth_headers,
-            json={"log_date": str(date.today() - timedelta(days=1)), "discharge": legacy},
+            json={"log_date": str(LOG_TEST_INSTANT.date() - timedelta(days=1)), "discharge": legacy},
         )
         assert res.status_code == 422, legacy
 
@@ -403,7 +411,7 @@ def test_decode_moods_tolerates_legacy_shapes():
 
 @pytest.mark.asyncio
 async def test_flow_absent_means_unset(async_client: AsyncClient, auth_headers: dict):
-    day = date.today() - timedelta(days=1)
+    day = LOG_TEST_INSTANT.date() - timedelta(days=1)
     res = await async_client.post(
         "/api/v1/logs", headers=auth_headers,
         json={"log_date": str(day), "pain": 2},
