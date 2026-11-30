@@ -344,7 +344,13 @@ async def test_groq_provider_model_replaceable():
 
 
 @pytest.mark.asyncio
-async def test_care_interaction_with_groq_mock_provider(async_client: AsyncClient, auth_headers: dict):
+async def test_care_interaction_with_groq_mock_provider(async_client: AsyncClient, auth_headers: dict, monkeypatch):
+    monkeypatch.setattr("app.services.care.CARE_WEARABLE_VALIDATED", True)
+    consent = await async_client.put(
+        "/api/v1/care/consent", headers=auth_headers,
+        json={"consent_granted": True, "allowed_categories": ["daily_logs", "device_history"]},
+    )
+    assert consent.status_code == 200
     mock_client = make_mock_groq_client(
         json.dumps({
             "response": "At your current pain level, Moderate warmth has provided comfortable relief in past sessions.",

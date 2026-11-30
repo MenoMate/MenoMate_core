@@ -87,6 +87,9 @@ TIER_INFO = "info"
 TIER_ADVISORY = "advisory"
 TIER_URGENT = "urgent"
 
+# The wearable prototype is still undergoing hardware validation.
+CARE_WEARABLE_VALIDATED = False
+
 def _actions(*ids: str, labels: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
     """Build action objects, capped at 3. Per-call `labels` override the
     default chip text for an id (used for the profile-specific therapy
@@ -280,6 +283,22 @@ async def handle_care_interaction(
             "disclaimer": MEDICAL_DISCLAIMER,
         }
 
+    if topic in (DEVICE, THERAPY) and not CARE_WEARABLE_VALIDATED:
+        reply = (
+            "You can discover and pair the MenoMate wearable over Bluetooth from the Device screen. "
+            "Wearable therapy controls are disabled during hardware validation."
+        )
+        if topic == THERAPY:
+            reply = "For general comfort, you can try resting or light movement if comfortable. " + reply
+        return {
+            "intent": intent_str,
+            "response_text": (ADVISORY_LEAD + reply) if advisory else reply,
+            "is_ai_generated": False,
+            "tier": TIER_ADVISORY if advisory else TIER_INFO,
+            "actions": _actions(ACTION_CONNECT_WEARABLE, ACTION_OPEN_LOGGER),
+            "disclaimer": MEDICAL_DISCLAIMER,
+        }
+
     if topic == DEVICE:
         dev_stmt = select(Device).where(Device.user_id == user_id)
         dev_res = await db.execute(dev_stmt)
@@ -356,11 +375,14 @@ async def handle_care_interaction(
     )
     if server_granted and allowed_categories is not None:
         client_set = set(allowed_categories)
-        effective_categories: Optional[List[str]] = [
+        effective_categories = [
             c for c in server_categories if c in client_set
         ]
     else:
         effective_categories = server_categories if server_granted else []
+
+    if not CARE_WEARABLE_VALIDATED:
+        effective_categories = [c for c in effective_categories if c != "device_history"]
 
     llm_context, llm_facts = apply_care_consent_filter(
         context,
@@ -384,18 +406,20 @@ async def handle_care_interaction(
     )
     ai_reply = care_res.get("response_text", "")
     followup = care_res.get("followup")
-    therapy_profile = cross_check_therapy_profile(
-        care_res.get("therapy_profile"), composed.facts
+    therapy_profile = (
+        cross_check_therapy_profile(care_res.get("therapy_profile"), composed.facts)
+        if CARE_WEARABLE_VALIDATED else None
     )
     is_ai = care_res.get("is_ai_generated", False)
 
     # Validation gates MODEL output only: deterministic providers (Mock)
     # render composer frames that are fact-built by construction.
-    if is_ai and not validate_explained_text(ai_reply, composed.facts):
+    blocked_profile = not CARE_WEARABLE_VALIDATED and care_res.get("therapy_profile") is not None
+    if is_ai and (blocked_profile or not validate_explained_text(ai_reply, composed.facts)):
         # Reject invented numbers/dates/clinical overreach: fall back to
         # the deterministic Mock reply. Never expose validation internals.
         mock = MockAIProvider()
-        ai_reply = await mock.generate_reply(context, prompt_text, intent_str)
+        ai_reply = await mock.generate_reply(llm_context, prompt_text, intent_str)
         followup = None
         therapy_profile = None
         is_ai = False

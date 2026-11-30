@@ -297,6 +297,8 @@ async def test_care_consent_api_lifecycle_and_revocation(async_client, db_sessio
 
 @pytest.mark.asyncio
 async def test_external_therapy_payload_requires_all_categories(async_client, auth_headers, monkeypatch):
+    # Exercise field gating with synthetic records only. Release configuration is off.
+    monkeypatch.setattr("app.services.care.CARE_WEARABLE_VALIDATED", True)
     seen = []
 
     class RecordingProvider(BaseAIProvider):

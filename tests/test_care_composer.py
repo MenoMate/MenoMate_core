@@ -156,7 +156,7 @@ async def test_model_numbers_outside_facts_cause_fallback(
 
 @pytest.mark.asyncio
 async def test_contradicted_therapy_profile_becomes_null_keeping_text(
-    async_client: AsyncClient, auth_headers: dict, db_session
+    async_client: AsyncClient, auth_headers: dict, db_session, monkeypatch
 ):
     import uuid
     from datetime import datetime, timezone
@@ -182,6 +182,13 @@ async def test_contradicted_therapy_profile_becomes_null_keeping_text(
         ))
     db_session.add(DailyLog(user_id=uid, log_date=date.today() - timedelta(days=1), pain=6))
     await db_session.commit()
+
+    monkeypatch.setattr("app.services.care.CARE_WEARABLE_VALIDATED", True)
+    consent = await async_client.put(
+        "/api/v1/care/consent", headers=headers,
+        json={"consent_granted": True, "allowed_categories": ["daily_logs", "device_history"]},
+    )
+    assert consent.status_code == 200
 
     _groq({
         "response": "Strong heat may help.",

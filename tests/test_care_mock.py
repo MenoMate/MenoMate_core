@@ -100,7 +100,7 @@ async def test_mock_flag_stays_false():
 
 @pytest.mark.asyncio
 async def test_groq_mock_parity_on_profile_decision(
-    async_client: AsyncClient, auth_headers: dict, db_session
+    async_client: AsyncClient, auth_headers: dict, db_session, monkeypatch
 ):
     """Same evidence -> same profile reference via Groq and via Mock."""
     import uuid
@@ -129,6 +129,13 @@ async def test_groq_mock_parity_on_profile_decision(
             feedback="just_right", started_at=datetime.now(timezone.utc),
         ))
     await db_session.commit()
+
+    monkeypatch.setattr("app.services.care.CARE_WEARABLE_VALIDATED", True)
+    consent = await async_client.put(
+        "/api/v1/care/consent", headers=headers,
+        json={"consent_granted": True, "allowed_categories": ["daily_logs", "device_history"]},
+    )
+    assert consent.status_code == 200
 
     async def ask():
         return await async_client.post(
