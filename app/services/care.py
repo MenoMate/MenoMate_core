@@ -8,7 +8,7 @@ from app.models.care_consent import CareConsent
 from app.models.device import Device
 from app.services.ai_context import build_care_context
 from app.services.ai_provider import MockAIProvider, get_ai_provider
-from app.services.care_consent import apply_care_consent_filter
+from app.services.care_consent import apply_care_consent_filter, project_care_insights
 from app.services.care_composer import (
     compose_ai_reply,
     cross_check_therapy_profile,
@@ -466,5 +466,7 @@ async def handle_care_interaction(
         "actions": _actions(*action_ids, labels=action_labels),
         "disclaimer": MEDICAL_DISCLAIMER,
         "therapy_profile": therapy_profile,
-        "insights": (context.get("insights") or [])[:3],
+        "insights": project_care_insights(
+            context.get("insights"), effective_categories, include_card_details=True,
+        )[:3],
     }

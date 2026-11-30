@@ -179,7 +179,7 @@ async def test_care_pattern_summary_and_red_flag_preserved(async_client, db_sess
 
     app.dependency_overrides[get_current_user] = lambda: user_id
 
-    # Pattern summary with no logs -> honest insufficient-history response
+    # With no consent, Care reports what it can access without assuming no logs.
     resp = await async_client.post(
         "/api/v1/care/interactions",
         json={
@@ -191,7 +191,8 @@ async def test_care_pattern_summary_and_red_flag_preserved(async_client, db_sess
     body = resp.json()
     assert body["tier"] == "info"
     assert body["is_ai_generated"] is False
-    assert "0 logged days" in body["response_text"]
+    assert "enough shared cycle and daily-log records" in body["response_text"]
+    assert "0 logged days" not in body["response_text"]
 
     # Red-flag safety remains deterministic and urgent
     urgent = await async_client.post(

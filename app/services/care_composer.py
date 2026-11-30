@@ -416,7 +416,7 @@ def render_deterministic_reply(composed: ComposedReply) -> str:
     if composed.topic == PATTERN_SUMMARY:
         insights = facts.get("insights") or []
         completeness = facts.get("tracking_completeness") or {}
-        logged_days = completeness.get("logged_days", 0)
+        logged_days = completeness.get("logged_days")
         if insights:
             explanations = [
                 str(i.get("explanation") or "")
@@ -425,6 +425,11 @@ def render_deterministic_reply(composed: ComposedReply) -> str:
             ]
             if explanations:
                 return " ".join(explanations)
+        if logged_days is None:
+            return (
+                "I don't have enough shared cycle and daily-log records to identify a pattern. "
+                "You can review which records Care can use in Care privacy."
+            )
         notes = completeness.get("missing_data_notes") or []
         note_str = f" {notes[0]}" if notes else ""
         return (

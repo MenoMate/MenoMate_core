@@ -1,4 +1,4 @@
-"""Select saved records that may be included in a Care provider request."""
+"""Select saved records permitted in Care provider prompts and reply cards."""
 
 from app.services.care_topics import (
     CYCLE_STATUS, MOOD, PATTERN_SUMMARY, PREDICTION, SYMPTOM, THERAPY,
@@ -87,7 +87,11 @@ def _logs(value, *, include_details):
     return logs
 
 
-def _insights(value, allowed):
+def project_care_insights(value, allowed, *, include_card_details=False):
+    allowed = frozenset(allowed)
+    fields = ("insight_type", "title", "explanation", "time_period", "confidence")
+    if include_card_details:
+        fields += ("insight_id", "caveat")
     insights = []
     for item in _items(value):
         if not isinstance(item, dict) or not isinstance(item.get("insight_type"), str):
@@ -97,7 +101,7 @@ def _insights(value, allowed):
             continue
         # Generated descriptions are scoped by insight type. The shared
         # completeness object and source record identifiers stay internal.
-        insight = _scalars(item, ("insight_type", "title", "explanation", "time_period", "confidence"))
+        insight = _scalars(item, fields)
         insight["supporting_counts"] = _scalars(item.get("supporting_counts"), rule[1])
         insights.append(insight)
     return insights
@@ -139,7 +143,7 @@ def _project(values, topic, allowed):
             elif _scalar(value):
                 result[key] = value
     if topic == PATTERN_SUMMARY and "insights" in values:
-        insights = _insights(values["insights"], allowed)
+        insights = project_care_insights(values["insights"], allowed)
         if insights:
             result["insights"] = insights
     return result
