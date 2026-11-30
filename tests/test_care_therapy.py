@@ -28,6 +28,11 @@ async def _seed_pain(client: AsyncClient, headers: dict, pain: int = 6):
         json={"log_date": str(date.today() - timedelta(days=1)), "pain": pain},
     )
     assert log.status_code in (200, 201), log.text
+    consent = await client.put(
+        "/api/v1/care/consent", headers=headers,
+        json={"consent_granted": True, "allowed_categories": ["daily_logs", "device_history"]},
+    )
+    assert consent.status_code == 200, consent.text
 
 
 def _groq(payload: dict):

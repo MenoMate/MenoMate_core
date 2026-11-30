@@ -283,6 +283,11 @@ async def test_care_quotes_logged_cramps_with_severity(
     async_client: AsyncClient, auth_headers: dict
 ):
     await _seed_cramps_day(async_client, auth_headers, 1, 6, pain=6)
+    consent = await async_client.put(
+        "/api/v1/care/consent", headers=auth_headers,
+        json={"consent_granted": True, "allowed_categories": ["daily_logs"]},
+    )
+    assert consent.status_code == 200
     res = await async_client.post(
         "/api/v1/care/interactions", headers=auth_headers,
         json={"intent": "symptom_insight", "user_message": "cramps today, why do I feel uncomfortable?"},

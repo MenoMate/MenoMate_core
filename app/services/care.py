@@ -8,6 +8,7 @@ from app.models.care_consent import CareConsent
 from app.models.device import Device
 from app.services.ai_context import build_care_context
 from app.services.ai_provider import MockAIProvider, get_ai_provider
+from app.services.care_consent import apply_care_consent_filter
 from app.services.care_composer import (
     compose_ai_reply,
     cross_check_therapy_profile,
@@ -86,108 +87,6 @@ TIER_INFO = "info"
 TIER_ADVISORY = "advisory"
 TIER_URGENT = "urgent"
 
-_CYCLE_CONTEXT_KEYS = {
-    "cycle_day",
-    "phase",
-    "is_bleeding",
-    "predicted_next_period",
-    "prediction_confidence",
-    "recent_cycle_lengths",
-    "usual_cycle_length",
-    "completed_cycle_count",
-    "incomplete_cycle_count",
-    "cycle_summary",
-    "cycle",
-    "average_cycle_length",
-}
-_DAILY_LOG_CONTEXT_KEYS = {
-    "frequent_symptoms",
-    "recent_pain_avg",
-    "pain_trend",
-    "recent_logs",
-    "today_pain",
-    "tracking_completeness",
-    "has_history",
-    "history_note",
-    "insights",
-    "logged_days",
-}
-_DEVICE_CONTEXT_KEYS = {
-    "recent_therapy_sessions",
-    "device_preference_summary",
-    "therapy_recommendation",
-    "sensitivity_index",
-    "sessions",
-}
-_MEMORY_CONTEXT_KEYS = {"memories"}
-_NEVER_SHARE_KEYS = {
-    "user_id",
-    "email",
-    "name",
-    "conditions",
-    "medications",
-    "health_conditions",
-    "health_notes",
-    "pregnant",
-    "trying_to_conceive",
-}
-
-
-def apply_care_consent_filter(
-    context: Dict[str, Any],
-    facts: Dict[str, Any],
-    *,
-    consent_granted: bool,
-    allowed_categories: Optional[List[str]] = None,
-    is_mock_provider: bool = False,
-) -> tuple[Dict[str, Any], Dict[str, Any]]:
-    """Strip disallowed personal-history categories before calling an AI provider.
-
-    - Identifiers, conditions, medications, and dormant reproductive fields are
-      never forwarded.
-    - External (non-Mock) LLM providers never receive personal records unless
-      `consent_granted` is True.
-    - When `allowed_categories` is specified, only the selected categories
-      (`cycles`, `daily_logs`, `device_history`, `memories`) are retained.
-    """
-    filtered_ctx = {
-        k: v for k, v in context.items() if k not in _NEVER_SHARE_KEYS
-    }
-    filtered_facts = {
-        k: v for k, v in facts.items() if k not in _NEVER_SHARE_KEYS
-    }
-
-    if not consent_granted and not is_mock_provider:
-        minimal_ctx = {
-            k: filtered_ctx[k]
-            for k in ("intent", "topic", "recent_turns")
-            if k in filtered_ctx
-        }
-        minimal_ctx["consent_granted"] = False
-        return minimal_ctx, {"consent_granted": False}
-
-    if allowed_categories is not None:
-        allowed = set(allowed_categories)
-        blocked_keys: set[str] = set()
-        if "cycles" not in allowed:
-            blocked_keys |= _CYCLE_CONTEXT_KEYS
-        if "daily_logs" not in allowed:
-            blocked_keys |= _DAILY_LOG_CONTEXT_KEYS
-        if "device_history" not in allowed:
-            blocked_keys |= _DEVICE_CONTEXT_KEYS
-        if "memories" not in allowed:
-            blocked_keys |= _MEMORY_CONTEXT_KEYS
-
-        filtered_ctx = {
-            k: v for k, v in filtered_ctx.items() if k not in blocked_keys
-        }
-        filtered_facts = {
-            k: v for k, v in filtered_facts.items() if k not in blocked_keys
-        }
-
-    return filtered_ctx, filtered_facts
-
-
 def _actions(*ids: str, labels: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
     """Build action objects, capped at 3. Per-call `labels` override the
     default chip text for an id (used for the profile-specific therapy
@@ -225,7 +124,7 @@ async def handle_care_interaction(
     intent: Any,
     user_message: Optional[str] = None,
     recent_turns: Optional[List[Dict[str, Any]]] = None,
-    consent_granted: bool = False,
+    consent_granted: Optional[bool] = None,
     allowed_categories: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
@@ -451,7 +350,7 @@ async def handle_care_interaction(
     consent_res = await db.execute(consent_stmt)
     consent_row = consent_res.scalar_one_or_none()
 
-    server_granted = bool(consent_row and consent_row.consent_granted)
+    server_granted = bool(consent_row and consent_row.consent_granted) and consent_granted is not False
     server_categories = (
         list(consent_row.allowed_categories or []) if server_granted else []
     )
@@ -468,7 +367,6 @@ async def handle_care_interaction(
         composed.facts,
         consent_granted=server_granted,
         allowed_categories=effective_categories,
-        is_mock_provider=isinstance(provider, MockAIProvider),
     )
 
     care_res = await provider.generate_care_response(
@@ -477,7 +375,12 @@ async def handle_care_interaction(
         intent=intent_str,
         facts=llm_facts,
         topic=topic,
-        recent_turns=turns,
+        # A prior Care reply may quote saved records. Only user-authored
+        # chat text is forwarded as conversation history.
+        recent_turns=[
+            {"role": "user", "text": turn["text"]}
+            for turn in turns if turn.get("role") == "user" and isinstance(turn.get("text"), str)
+        ],
     )
     ai_reply = care_res.get("response_text", "")
     followup = care_res.get("followup")

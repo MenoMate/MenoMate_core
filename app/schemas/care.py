@@ -50,13 +50,13 @@ class CareInteractionRequest(BaseModel):
         default_factory=list,
         description="Transient active-session turns (most recent last). Never stored; forwarded to the provider as conversation context only.",
     )
-    consent_granted: bool = Field(
-        default=False,
-        description="Explicit user consent to include personal health history in AI context.",
+    consent_granted: Optional[bool] = Field(
+        default=None,
+        description="False suppresses saved records for this request. True never grants permission.",
     )
     allowed_categories: Optional[List[CareDataCategory]] = Field(
         default=None,
-        description="Optional subset of personal data categories permitted when consent_granted is true.",
+        description="Optional subset of the categories allowed by stored consent.",
     )
 
 
