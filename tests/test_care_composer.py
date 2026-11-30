@@ -155,6 +155,46 @@ async def test_model_numbers_outside_facts_cause_fallback(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply, accepted",
+    [("Your recent pain rating is 7.", False), ("You're around cycle day 4.", True)],
+)
+async def test_model_can_only_use_facts_permitted_by_consent(
+    async_client: AsyncClient, auth_headers: dict, monkeypatch, reply, accepted
+):
+    async def seeded_context(*args, **kwargs):
+        return {
+            "intent": "symptom_insight",
+            "cycle_day": 4,
+            "phase": "follicular",
+            "recent_logs": [{"pain": 7}],
+        }
+
+    monkeypatch.setattr("app.services.care.build_care_context", seeded_context)
+    consent = await async_client.put(
+        "/api/v1/care/consent", headers=auth_headers,
+        json={"consent_granted": True, "allowed_categories": ["cycles"]},
+    )
+    assert consent.status_code == 200
+    provider_client = _groq({"response": reply, "followup": None, "therapy_profile": None})
+    res = await async_client.post(
+        "/api/v1/care/interactions", headers=auth_headers,
+        json={"intent": "symptom_insight", "user_message": "How can I ease mild cramps?"},
+    )
+    assert res.status_code == 200
+    payload = json.loads(provider_client.chat.completions.create.call_args.kwargs["messages"][1]["content"])
+    assert payload["facts"] == {"cycle_day": 4, "phase": "follicular"}
+    body = res.json()
+    assert body["is_ai_generated"] is accepted
+    if accepted:
+        assert body["response_text"] == reply
+    else:
+        assert "pain rating" not in body["response_text"].lower()
+        assert "around day 4" in body["response_text"]
+        assert "cramps" in body["response_text"].lower()
+
+
+@pytest.mark.asyncio
 async def test_contradicted_therapy_profile_becomes_null_keeping_text(
     async_client: AsyncClient, auth_headers: dict, db_session, monkeypatch
 ):

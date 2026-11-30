@@ -415,7 +415,7 @@ async def handle_care_interaction(
     # Validation gates MODEL output only: deterministic providers (Mock)
     # render composer frames that are fact-built by construction.
     blocked_profile = not CARE_WEARABLE_VALIDATED and care_res.get("therapy_profile") is not None
-    if is_ai and (blocked_profile or not validate_explained_text(ai_reply, composed.facts)):
+    if is_ai and (blocked_profile or not validate_explained_text(ai_reply, llm_facts)):
         # Reject invented numbers/dates/clinical overreach: fall back to
         # the deterministic Mock reply. Never expose validation internals.
         mock = MockAIProvider()
