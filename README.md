@@ -6,14 +6,14 @@ The central API and domain engine for **MenoMate** — an intelligent, privacy-f
 
 ## 1. System Overview
 
-MenoMate Core acts as the single authoritative backend and database access layer for the MenoMate platform. The mobile client ([menomate-mobile](../menomate-mobile/)) communicates exclusively with this service over authenticated HTTPS endpoints.
+MenoMate Core acts as the single authoritative backend and database access layer for the MenoMate platform. The mobile app uses Supabase Auth for sign-in and sends its access token to authenticated FastAPI endpoints. [MenoMate Mobile](https://github.com/MenoMate/menomate-mobile)
 
 ### Key Capabilities
 - **Authoritative Cycle Prediction**: Robust Weighted Moving Average (`robust_wma_v1`) with MAD outlier trimming, variability tracking, and strict observational training.
 - **Offline-First Synchronization Target**: Idempotent REST endpoints with natural keys `(user_id, log_date)` supporting seamless multi-device and offline sync.
-- **Safety-First Therapy Policy**: Deterministic calculation engine for wearable thermal/vibration therapy capped at a strict **44.0 °C software ceiling**.
+- **Therapy policy** — The backend calculates bounded recommendation values. The current mobile build disables wearable actuation during hardware validation.
 - **Contextual Care & Triage**: Intelligent assistant orchestration integrating symptom context, red-flag emergency triage, and Groq LLM inference with deterministic fallback.
-- **Reproductive Health Modeling**: Dedicated modules for fertility observations/estimates, pregnancy tracking mode with clinical dating precedence, and reproductive-aging context.
+- **Reproductive modules** — Fertility and pregnancy development is dormant by design. The repository retains these modules alongside reproductive-aging context.
 - **Strict Timezone Semantics**: User-local calendar dates (`DATE`) cleanly separated from UTC timestamps (`TIMESTAMPTZ`).
 
 ---
@@ -26,13 +26,13 @@ MenoMate Core acts as the single authoritative backend and database access layer
            HTTPS + Supabase JWT Bearer
                          v
        FastAPI Application (MenoMate Core)
-   ┌─────────────────────┬────────────────────────┐
-   │ Authentication      │ Cycle & Health Engine  │
-   │ (ES256 JWKS Verify) │ (Predictions & Ledger) │
-   ├─────────────────────┼────────────────────────┤
-   │ Care Orchestration  │ Therapy Safety Policy  │
-   │ (Triage + Groq LLM) │ (Deterministic Bounds) │
-   └─────────────────────┴────────────────────────┘
+   ┌──────────────────────┬────────────────────────┐
+   │ Authentication       │ Cycle & Health Engine  │
+   │ (Supabase JWT)       │ (Predictions & Ledger) │
+   ├──────────────────────┼────────────────────────┤
+   │ Care Orchestration   │ Therapy Safety Policy  │
+   │ (Triage + Groq LLM)  │ (Deterministic Bounds) │
+   └──────────────────────┴────────────────────────┘
                          |
                Async PostgreSQL Engine
                          v
@@ -40,9 +40,9 @@ MenoMate Core acts as the single authoritative backend and database access layer
 ```
 
 ### Architectural Boundaries
-1. **AI is Not a Hardware Controller**: LLM output is strictly advisory text. Hardware commands and therapy recommendations are generated exclusively by deterministic mathematical equations.
-2. **Single Predictive Authority**: The backend owns cycle prediction and phase calculation. The mobile app never performs independent cycle math; it displays and caches server values.
-3. **Database Isolation**: The mobile client never connects to PostgreSQL directly. All database access passes through FastAPI, where every query is strictly filtered by the authenticated user's `UUID`.
+1. **Care and therapy policy** — The assistant provides guidance. A separate deterministic service computes therapy recommendations.
+2. **Cycle forecasts** — Core computes predictions and phase values. Mobile caches them and derives observed statistics from local records.
+3. **Database access** — FastAPI mediates app access to PostgreSQL. User-owned routes use the authenticated user ID.
 
 ---
 
@@ -53,17 +53,18 @@ MenoMate Core acts as the single authoritative backend and database access layer
 - **Outlier Mitigation**: Median Absolute Deviation (MAD) filtering trims anomalous cycles before weighting.
 - **Bounds**: Predictions are constrained between 20 and 45 days.
 - **Zero-History Behavior**: Falls back to user-declared `usual_cycle_days` with low confidence. If unprovided, cleanly reports `insufficient_data` instead of inventing arbitrary 28-day assumptions.
-- **Prediction Ledger**: Each served prediction snapshot is recorded in `prediction_ledger` and evaluated against future observed period starts for historical variance and error calculation.
+- **Prediction ledger** — Eligible forecasts are recorded in `prediction_ledger` and evaluated against later observed period starts.
 
 ### B. Therapy Policy & Physical Safety
 - **Software Thermal Cap**: Recommendations strictly enforce `MAX_POLICY_TEMP_CELSIUS = 44.0 °C`.
-- **Deterministic Scaling**: Calculates target temperature, vibration mode, and session duration based on pain intensity, symptom severity, and user thermal sensitivity (0.80× to 1.20×).
-- **Physical Enforcement**: Final safety remains enforced by wearable hardware cutoffs (independent 45.0 °C thermal fuse and firmware timeout).
+- **Deterministic scaling** — The logged pain score selects a recommendation band. The thermal sensitivity setting adjusts the suggested temperature within that band.
+- **Hardware status** — The software cap bounds recommendations. The wearable is undergoing redesign and physical safety validation.
 
 ### C. Contextual Care & Triage Engine
-- **Safety Triage**: Every prompt is screened against red-flag clinical symptom patterns (severe pain, fever, hemorrhaging).
-- **Semantic Actions**: Recommends structured client actions (`open_logger`, `view_therapy`, `seek_emergency_care`) rather than conversational instructions.
-- **LLM Integration**: Powered by Groq (`openai/gpt-oss-120b`). If the external provider is unavailable or unconfigured, the system gracefully falls back to deterministic safe responses.
+- **Red-flag handling** — Care checks incoming messages for configured urgent symptom patterns before provider generation.
+- **Semantic actions** — Replies can include structured client actions such as `open_logger` and `seek_emergency_care`.
+- **LLM integration** — Care uses Groq when configured and falls back to deterministic replies if the provider is unavailable or its output fails validation.
+- **Consent** — Provider requests may include the current message and earlier user-authored messages from the active chat. Saved-record data sent to Groq is limited to the relevant categories allowed by stored consent, narrowed by the current request.
 
 ### D. Timezone & Calendar Discipline
 - **Calendar Dates (`DATE`)**: `period_start`, `period_end`, `log_date`, `observation_date`, `estimated_due_date` store the user's wall-clock calendar date without UTC shifting.
@@ -74,7 +75,7 @@ MenoMate Core acts as the single authoritative backend and database access layer
 
 ## 4. API Surface
 
-The API exposes **29 resource paths** and **47 operations** under the `/api/v1` prefix. Interactive OpenAPI documentation is accessible at `/docs` (Swagger UI) and `/redoc`.
+Application routes are mounted under `/api/v1`. Interactive OpenAPI documentation is accessible at `/docs` (Swagger UI) and `/redoc`.
 
 | Domain | Base Path | Core Responsibilities |
 | :--- | :--- | :--- |
@@ -85,19 +86,19 @@ The API exposes **29 resource paths** and **47 operations** under the `/api/v1` 
 | **Daily Logs** | `/api/v1/logs` | Daily wellness, flow, mood, symptoms, and pain scoring |
 | **Summary** | `/api/v1/summary` | Aggregated cycle metrics, length variability, symptom trends |
 | **Health Context** | `/api/v1/health-context` | Clinical background, medical conditions, current medications |
-| **Reproductive** | `/api/v1/reproductive` | Fertility observations, pregnancy mode dating, aging notes |
+| **Reproductive** | `/api/v1/reproductive` | Retained fertility, pregnancy, and reproductive-aging endpoints |
 | **Devices** | `/api/v1/devices` | ESP32 wearable BLE registration and pairing state |
 | **Therapy** | `/api/v1/therapy` | Deterministic therapy recommendations and session telemetry |
-| **Care** | `/api/v1/care` | Triage and AI assistance (`/interactions`) |
-| **System** | `/`, `/health` | Unauthenticated service health and readiness probes |
+| **Care** | `/api/v1/care` | Chat, insights, saved preferences, and personalization consent |
+| **System** | `/`, `/health` | Public service information and liveness check |
 
 ---
 
 ## 5. Database & Data Architecture
 
 - **Engine**: PostgreSQL via async SQLAlchemy and `asyncpg`.
-- **Migrations**: Incremental SQL migrations located in `migrations/` applied in numeric order.
-- **Schema Reference**: Canonical fresh installation schema defined in `supabase_initial_schema.sql`.
+- For a fresh database, run the baseline schema, then apply Care migrations 0010 and 0011 in order. [Baseline schema](supabase_initial_schema.sql) · [0010 Care personalization](migrations/0010_care_personalization_v1.sql) · [0011 Care consent](migrations/0011_care_consent_v1.sql)
+- For an existing database, apply only missing migrations in filename order. [Migrations](migrations/)
 
 ### Core Tables
 1. `profiles`: User preferences, stored IANA timezone, birth year/month.
@@ -109,6 +110,7 @@ The API exposes **29 resource paths** and **47 operations** under the `/api/v1` 
 7. `pregnancy_contexts`: Singleton pregnancy tracking mode with provenance-based dating.
 8. `reproductive_aging_contexts`: User-recorded perimenopause/menopause notes.
 9. `devices` & `therapy_sessions`: BLE hardware records and telemetry logs.
+10. `care_memories` & `care_consents` store explicit saved preferences and selected sharing categories.
 
 ---
 
@@ -116,7 +118,7 @@ The API exposes **29 resource paths** and **47 operations** under the `/api/v1` 
 
 ### Prerequisites
 - Python 3.11+ (developed and verified on Python 3.12)
-- A Supabase project (or local PostgreSQL instance)
+- A Supabase Auth project and PostgreSQL database. PostgreSQL can run locally for development.
 - PowerShell, Bash, or terminal of choice
 
 ### Setup Instructions
@@ -137,8 +139,10 @@ pip install -r requirements.txt
 
 # 4. Configure environment
 cp .env.example .env
-# Edit .env with your Supabase credentials
+# Set the values described in Environment Variables below
 ```
+
+Initialize PostgreSQL using the schema and migration instructions above. Keep `.env`, database credentials, JWT signing secrets, and provider keys out of version control.
 
 ### Running the Server
 ```bash
@@ -171,9 +175,9 @@ The test suite validates:
 
 ---
 
-## 8. Production Deployment
+## 8. Deployment
 
-MenoMate Core is production-ready for deployment on platforms such as **Render**, **Railway**, or containerized **Docker** hosts.
+The repository includes Render configuration. [Render service definition](render.yaml)
 
 - **Start Command**:
   ```bash
@@ -186,12 +190,12 @@ MenoMate Core is production-ready for deployment on platforms such as **Render**
 | Variable | Required | Description |
 | :--- | :---: | :--- |
 | `DATABASE_URL` | **Yes** | PostgreSQL connection URI (`postgresql+asyncpg://...`) |
-| `SUPABASE_URL` | **Yes** | Supabase project URL (used for ES256 JWKS discovery and issuer checks) |
+| `SUPABASE_URL` | **Yes** | Supabase project URL for JWKS discovery and token issuer checks |
 | `SUPABASE_JWT_SECRET` | *Optional* | Secret string required only when legacy symmetric `HS256` signing is used |
 | `SUPABASE_JWKS_URL` | *Optional* | Custom override for the JWKS endpoint (defaults to `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`) |
 | `ALLOWED_ORIGINS` | *Optional* | CORS allowed origins (default `*` in development, set to specific domains in production) |
 | `AUTO_CREATE_TABLES` | *Optional* | Set to `false` in production (migrations handle schema updates) |
-| `GROQ_API_KEY` | *Optional* | API key for Groq AI assistant (uses deterministic fallback when unset) |
+| `GROQ_API_KEY` | *Optional* | Server-only Groq key. Care uses deterministic replies when the key is unset. |
 | `GROQ_MODEL` | *Optional* | Model identifier (defaults to `openai/gpt-oss-120b`) |
 
 ---
