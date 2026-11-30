@@ -70,7 +70,6 @@ ACTION_CONNECT_WEARABLE = "connect_wearable"
 ACTION_LOG_PERIOD_START = "log_period_start"
 ACTION_VIEW_THERAPY = "view_therapy"
 ACTION_SEEK_EMERGENCY = "seek_emergency_care"
-ACTION_CALL_DOCTOR = "call_doctor"
 
 ACTION_LABELS = {
     ACTION_OPEN_LOGGER: "Log Symptoms",
@@ -79,8 +78,7 @@ ACTION_LABELS = {
     ACTION_CONNECT_WEARABLE: "Connect Wearable",
     ACTION_LOG_PERIOD_START: "Log Period Start",
     ACTION_VIEW_THERAPY: "Therapy Controls",
-    ACTION_SEEK_EMERGENCY: "Seek Emergency Care",
-    ACTION_CALL_DOCTOR: "Call Doctor / Urgent Care",
+    ACTION_SEEK_EMERGENCY: "Emergency help information",
 }
 
 TIER_INFO = "info"
@@ -158,7 +156,7 @@ async def handle_care_interaction(
                 "response_text": RED_FLAG_RESPONSE,
                 "is_ai_generated": False,
                 "tier": TIER_URGENT,
-                "actions": _actions(ACTION_SEEK_EMERGENCY, ACTION_CALL_DOCTOR),
+                "actions": _actions(ACTION_SEEK_EMERGENCY),
                 "disclaimer": MEDICAL_DISCLAIMER,
             }
 
@@ -221,49 +219,36 @@ async def handle_care_interaction(
         conf = summary["prediction_confidence"]
         pred_status = summary.get("prediction_status")
 
-        if cycle_day is None:
-            status_prefix = (
-                "You don't have an active cycle in progress yet. "
-                if not next_p
-                else ""
-            )
-        else:
-            status_prefix = (
-                f"You are currently on Day {cycle_day} of your cycle, "
-                f"in the {phase.capitalize()} phase. "
-            )
+        status_prefix = ""
+        if cycle_day is not None:
+            status_prefix = f"You are on Day {cycle_day} of your cycle. "
+            if phase and phase != "unknown":
+                status_prefix += f"Your estimated phase is {phase.replace('_', ' ')}. "
+        elif not next_p:
+            status_prefix = "You don't have an active cycle in progress yet. "
 
-        if next_p:
-            if pred_status == "awaiting_next_start":
-                # Rule F: neutral phrasing, no negative countdown.
-                timeline_str = f"(expected around {next_p}, confidence: {conf})"
-                reply = (
-                    f"{status_prefix}"
-                    f"Your next estimated period was expected around {next_p} {timeline_str}. "
-                    "Log your next period when it starts."
-                )
-            elif days_left is None:
-                timeline_str = f"(predicted: {next_p}, confidence: {conf})"
-                reply = (
-                    f"{status_prefix}"
-                    f"Your next estimated period is around {next_p} {timeline_str}."
-                )
-            elif days_left == 0:
-                timeline_str = f"(predicted for today, confidence: {conf})"
-                reply = (
-                    f"{status_prefix}"
-                    f"Your next estimated period is around {next_p} {timeline_str}."
-                )
-            else:
-                timeline_str = f"(in approximately {days_left} days, confidence: {conf})"
-                reply = (
-                    f"{status_prefix}"
-                    f"Your next estimated period is around {next_p} {timeline_str}."
-                )
-        else:
+        if not next_p:
             reply = (
                 f"{status_prefix}"
                 "More cycle logs are needed before a reliable next-period prediction can be estimated."
+            )
+        elif pred_status == "awaiting_next_start":
+            # Rule F: neutral wording when the estimate has passed.
+            reply = (
+                f"{status_prefix}Your period was estimated around {next_p} ({conf} confidence). "
+                "Log your next period when it starts."
+            )
+        else:
+            if days_left == 0:
+                timing = "today, "
+            elif days_left is not None:
+                unit = "day" if days_left == 1 else "days"
+                timing = f"about {days_left} {unit} away, "
+            else:
+                timing = ""
+            reply = (
+                f"{status_prefix}Your next period is estimated around {next_p} "
+                f"({timing}{conf} confidence)."
             )
 
         return {

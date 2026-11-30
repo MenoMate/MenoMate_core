@@ -535,3 +535,61 @@ async def test_care_quick_prompt_uses_only_shared_pattern_evidence(
     # Declining sharing must not turn missing permission into a false log count.
     assert "shared" in off["response_text"]
     assert "0 logged days" not in off["response_text"]
+
+
+@pytest.mark.asyncio
+async def test_pattern_summary_uses_a_saved_preference_only_when_shared(
+    async_client: AsyncClient, auth_headers: dict,
+):
+    from unittest.mock import MagicMock
+
+    preference = {
+        "category": "care_preference",
+        "key": "format",
+        "value": "Use bullet points",
+    }
+    saved = await async_client.post(
+        "/api/v1/care/memories", headers=auth_headers, json=preference,
+    )
+    assert saved.status_code == 201
+
+    groq = _groq({})
+    completions = groq.chat.completions.create
+    plain_reply = "I don't have enough tracking history to identify a pattern."
+
+    async def fake_completion(*, messages, **kwargs):
+        payload = json.loads(messages[1]["content"])
+        uses_preference = preference in payload["facts"].get("memories", [])
+        result = MagicMock()
+        result.choices[0].message.content = json.dumps({
+            "response": f"- {plain_reply}" if uses_preference else plain_reply,
+        })
+        return result
+
+    completions.side_effect = fake_completion
+
+    for categories in (["memories"], ["daily_logs"], []):
+        sharing = "memories" in categories
+        consent = {"consent_granted": bool(categories), "allowed_categories": categories}
+        saved_consent = await async_client.put(
+            "/api/v1/care/consent", headers=auth_headers, json=consent,
+        )
+        assert saved_consent.status_code == 200
+        result = await async_client.post(
+            "/api/v1/care/interactions",
+            headers=auth_headers,
+            json={
+                "intent": "pattern_summary",
+                "user_message": "What patterns do you notice?",
+                **consent,
+            },
+        )
+        assert result.status_code == 200
+        body = result.json()
+        payload = json.loads(completions.await_args.kwargs["messages"][1]["content"])
+        assert payload["topic"] == "pattern_summary"
+        expected_memories = [preference] if sharing else []
+        assert payload["facts"].get("memories", []) == expected_memories
+        assert payload["context"].get("memories", []) == expected_memories
+        assert body["is_ai_generated"] is True
+        assert body["response_text"] == (f"- {plain_reply}" if sharing else plain_reply)
