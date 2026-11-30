@@ -1,6 +1,9 @@
+from datetime import datetime
 from enum import Enum
 from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
+
+from app.schemas.insights import InsightRecord
 
 
 class CareIntentEnum(str, Enum):
@@ -14,6 +17,9 @@ class CareIntentEnum(str, Enum):
     feature_help = "feature_help"
     general_inquiry = "general_inquiry"
     other = "other"
+
+
+CareDataCategory = Literal["cycles", "daily_logs", "device_history", "memories"]
 
 
 class CareRecentTurn(BaseModel):
@@ -44,6 +50,14 @@ class CareInteractionRequest(BaseModel):
         default_factory=list,
         description="Transient active-session turns (most recent last). Never stored; forwarded to the provider as conversation context only.",
     )
+    consent_granted: Optional[bool] = Field(
+        default=None,
+        description="False suppresses saved records for this request. True never grants permission.",
+    )
+    allowed_categories: Optional[List[CareDataCategory]] = Field(
+        default=None,
+        description="Optional subset of the categories allowed by stored consent.",
+    )
 
 
 class CareAction(BaseModel):
@@ -67,3 +81,21 @@ class CareInteractionResponse(BaseModel):
     )
     disclaimer: str
     therapy_profile: Optional[str] = None
+    insights: List[InsightRecord] = Field(
+        default_factory=list,
+        description="Evidence-backed personal pattern insights relevant to the response.",
+    )
+
+
+class CareConsentResponse(BaseModel):
+    consent_granted: bool = False
+    allowed_categories: List[CareDataCategory] = Field(default_factory=list)
+    consent_version: str = "v1"
+    updated_at: Optional[datetime] = None
+    revoked_at: Optional[datetime] = None
+
+
+class CareConsentUpdateRequest(BaseModel):
+    consent_granted: bool
+    allowed_categories: List[CareDataCategory] = Field(default_factory=list)
+    consent_version: str = Field(default="v1", max_length=32)

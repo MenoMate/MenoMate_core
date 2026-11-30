@@ -155,8 +155,48 @@ async def test_model_numbers_outside_facts_cause_fallback(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply, accepted",
+    [("Your recent pain rating is 7.", False), ("You're around cycle day 4.", True)],
+)
+async def test_model_can_only_use_facts_permitted_by_consent(
+    async_client: AsyncClient, auth_headers: dict, monkeypatch, reply, accepted
+):
+    async def seeded_context(*args, **kwargs):
+        return {
+            "intent": "symptom_insight",
+            "cycle_day": 4,
+            "phase": "follicular",
+            "recent_logs": [{"pain": 7}],
+        }
+
+    monkeypatch.setattr("app.services.care.build_care_context", seeded_context)
+    consent = await async_client.put(
+        "/api/v1/care/consent", headers=auth_headers,
+        json={"consent_granted": True, "allowed_categories": ["cycles"]},
+    )
+    assert consent.status_code == 200
+    provider_client = _groq({"response": reply, "followup": None, "therapy_profile": None})
+    res = await async_client.post(
+        "/api/v1/care/interactions", headers=auth_headers,
+        json={"intent": "symptom_insight", "user_message": "How can I ease mild cramps?"},
+    )
+    assert res.status_code == 200
+    payload = json.loads(provider_client.chat.completions.create.call_args.kwargs["messages"][1]["content"])
+    assert payload["facts"] == {"cycle_day": 4, "phase": "follicular"}
+    body = res.json()
+    assert body["is_ai_generated"] is accepted
+    if accepted:
+        assert body["response_text"] == reply
+    else:
+        assert "pain rating" not in body["response_text"].lower()
+        assert "around day 4" in body["response_text"]
+        assert "cramps" in body["response_text"].lower()
+
+
+@pytest.mark.asyncio
 async def test_contradicted_therapy_profile_becomes_null_keeping_text(
-    async_client: AsyncClient, auth_headers: dict, db_session
+    async_client: AsyncClient, auth_headers: dict, db_session, monkeypatch
 ):
     import uuid
     from datetime import datetime, timezone
@@ -182,6 +222,13 @@ async def test_contradicted_therapy_profile_becomes_null_keeping_text(
         ))
     db_session.add(DailyLog(user_id=uid, log_date=date.today() - timedelta(days=1), pain=6))
     await db_session.commit()
+
+    monkeypatch.setattr("app.services.care.CARE_WEARABLE_VALIDATED", True)
+    consent = await async_client.put(
+        "/api/v1/care/consent", headers=headers,
+        json={"consent_granted": True, "allowed_categories": ["daily_logs", "device_history"]},
+    )
+    assert consent.status_code == 200
 
     _groq({
         "response": "Strong heat may help.",
@@ -283,6 +330,11 @@ async def test_care_quotes_logged_cramps_with_severity(
     async_client: AsyncClient, auth_headers: dict
 ):
     await _seed_cramps_day(async_client, auth_headers, 1, 6, pain=6)
+    consent = await async_client.put(
+        "/api/v1/care/consent", headers=auth_headers,
+        json={"consent_granted": True, "allowed_categories": ["daily_logs"]},
+    )
+    assert consent.status_code == 200
     res = await async_client.post(
         "/api/v1/care/interactions", headers=auth_headers,
         json={"intent": "symptom_insight", "user_message": "cramps today, why do I feel uncomfortable?"},
@@ -346,3 +398,198 @@ async def test_null_pain_never_rendered(async_client: AsyncClient, auth_headers:
     text = res.json()["response_text"]
     assert "pain None" not in text
     assert "headache" in text
+
+
+@pytest.mark.asyncio
+async def test_care_quick_prompt_uses_only_shared_pattern_evidence(
+    async_client: AsyncClient, auth_headers: dict, db_session
+):
+    from unittest.mock import MagicMock
+
+    from app.models.cycle import Cycle
+    from app.models.daily_log import DailyLog
+    from app.models.profile import Profile
+    from app.models.symptom_log import SymptomLog
+    from tests.conftest import TEST_USER_ID
+
+    db_session.add(Profile(user_id=TEST_USER_ID, name="Synthetic Care user", timezone="UTC"))
+    today = date.today()
+    logs = []
+    for age in (62, 34, 6):
+        start = today - timedelta(days=age)
+        db_session.add(Cycle(
+            user_id=TEST_USER_ID,
+            period_start=start,
+            period_end=start + timedelta(days=4),
+        ))
+        log = DailyLog(user_id=TEST_USER_ID, log_date=start + timedelta(days=1))
+        log.symptoms = [SymptomLog(symptom_type="cramps", severity=3)]
+        db_session.add(log)
+        logs.append(log)
+    await db_session.commit()
+
+    categories = ["cycles", "daily_logs"]
+    provider_client = _groq({})
+    seen = []
+
+    async def fake_completion(*, messages, **kwargs):
+        payload = json.loads(messages[1]["content"])
+        seen.append(payload)
+        insights = payload["facts"].get("insights", [])
+        timing = next((i for i in insights if i["insight_type"] == "cycle_day_pattern"), None)
+        frequency = next((i for i in insights if i["insight_type"] == "frequent_symptom"), None)
+        # Return an unsupported number when there is no pattern so that the
+        # production validation path exercises the deterministic fallback.
+        text = (timing or frequency or {}).get("explanation", "You logged cramps 99 times.")
+        response = MagicMock()
+        response.choices[0].message.content = json.dumps({"response": text})
+        return response
+
+    provider_client.chat.completions.create.side_effect = fake_completion
+
+    async def save_consent(allowed):
+        result = await async_client.put(
+            "/api/v1/care/consent",
+            headers=auth_headers,
+            json={"consent_granted": bool(allowed), "allowed_categories": allowed},
+        )
+        assert result.status_code == 200
+
+    async def quick_prompt(allowed):
+        result = await async_client.post(
+            "/api/v1/care/interactions",
+            headers=auth_headers,
+            json={
+                "intent": "pattern_summary",
+                "user_message": "What patterns do you notice?",
+                "consent_granted": bool(allowed),
+                "allowed_categories": allowed,
+            },
+        )
+        assert result.status_code == 200
+        return result.json(), seen[-1]
+
+    await save_consent(categories)
+    rich, rich_payload = await quick_prompt(categories)
+    pattern = next(
+        i for i in rich_payload["facts"]["insights"] if i["insight_type"] == "cycle_day_pattern"
+    )
+    assert pattern["supporting_counts"]["cycles_with_symptom"] == 3
+    assert "days 1-2" in pattern["explanation"].lower()
+    assert pattern in rich_payload["context"]["insights"]
+    assert rich["is_ai_generated"] is True
+    assert rich["response_text"] == pattern["explanation"]
+    card = next(i for i in rich["insights"] if i["insight_type"] == "cycle_day_pattern")
+    assert card["explanation"] == pattern["explanation"]
+    assert card["insight_id"]
+    assert card["caveat"]
+    assert "insight_id" not in pattern
+    assert "caveat" not in pattern
+
+    # Send the same fail-closed request Flutter sends during pending revocation,
+    # while the backend still has a stored grant.
+    pending, pending_payload = await quick_prompt([])
+    assert pending_payload["facts"] == {"consent_granted": False}
+    assert pending_payload["context"] == {
+        "intent": "pattern_summary", "topic": "pattern_summary", "consent_granted": False
+    }
+    assert pending["is_ai_generated"] is False
+    assert "cramps" not in pending["response_text"].lower()
+    assert pending["insights"] == []
+    stored = await async_client.get("/api/v1/care/consent", headers=auth_headers)
+    assert set(stored.json()["allowed_categories"]) == set(categories)
+
+    await save_consent([])
+    off, off_payload = await quick_prompt([])
+    assert off_payload == pending_payload
+    assert off["is_ai_generated"] is False
+    assert off["insights"] == []
+    assert off["response_text"] == pending["response_text"]
+
+    await save_consent(["daily_logs"])
+    logs_only, logs_payload = await quick_prompt(["daily_logs"])
+    assert [i["insight_type"] for i in logs_payload["facts"]["insights"]] == ["frequent_symptom"]
+    assert "cycle_day" not in logs_payload["facts"]
+    assert "cycle_day_pattern" not in json.dumps(logs_payload)
+    assert [i["insight_type"] for i in logs_only["insights"]] == ["frequent_symptom"]
+    assert logs_only["insights"][0]["data_completeness"] == {}
+    assert logs_only["insights"][0]["source_record_ids"] == []
+    assert logs_only["is_ai_generated"] is True
+    assert "You logged cramps" in logs_only["response_text"]
+
+    # Keep the same account/cycles but retain only one symptom log.
+    for log in logs[:2]:
+        await db_session.delete(log)
+    await db_session.commit()
+    await save_consent(categories)
+    sparse, sparse_payload = await quick_prompt(categories)
+    assert "insights" not in sparse_payload["facts"]
+    assert "insights" not in sparse_payload["context"]
+    assert sparse_payload["facts"]["tracking_completeness"]["logged_days"] == 1
+    assert sparse["is_ai_generated"] is False
+    assert sparse["insights"] == []
+    assert "isn't enough logged history" in sparse["response_text"]
+    assert "1 logged day" in sparse["response_text"]
+    assert "99" not in sparse["response_text"]
+
+    # Declining sharing must not turn missing permission into a false log count.
+    assert "shared" in off["response_text"]
+    assert "0 logged days" not in off["response_text"]
+
+
+@pytest.mark.asyncio
+async def test_pattern_summary_uses_a_saved_preference_only_when_shared(
+    async_client: AsyncClient, auth_headers: dict,
+):
+    from unittest.mock import MagicMock
+
+    preference = {
+        "category": "care_preference",
+        "key": "format",
+        "value": "Use bullet points",
+    }
+    saved = await async_client.post(
+        "/api/v1/care/memories", headers=auth_headers, json=preference,
+    )
+    assert saved.status_code == 201
+
+    groq = _groq({})
+    completions = groq.chat.completions.create
+    plain_reply = "I don't have enough tracking history to identify a pattern."
+
+    async def fake_completion(*, messages, **kwargs):
+        payload = json.loads(messages[1]["content"])
+        uses_preference = preference in payload["facts"].get("memories", [])
+        result = MagicMock()
+        result.choices[0].message.content = json.dumps({
+            "response": f"- {plain_reply}" if uses_preference else plain_reply,
+        })
+        return result
+
+    completions.side_effect = fake_completion
+
+    for categories in (["memories"], ["daily_logs"], []):
+        sharing = "memories" in categories
+        consent = {"consent_granted": bool(categories), "allowed_categories": categories}
+        saved_consent = await async_client.put(
+            "/api/v1/care/consent", headers=auth_headers, json=consent,
+        )
+        assert saved_consent.status_code == 200
+        result = await async_client.post(
+            "/api/v1/care/interactions",
+            headers=auth_headers,
+            json={
+                "intent": "pattern_summary",
+                "user_message": "What patterns do you notice?",
+                **consent,
+            },
+        )
+        assert result.status_code == 200
+        body = result.json()
+        payload = json.loads(completions.await_args.kwargs["messages"][1]["content"])
+        assert payload["topic"] == "pattern_summary"
+        expected_memories = [preference] if sharing else []
+        assert payload["facts"].get("memories", []) == expected_memories
+        assert payload["context"].get("memories", []) == expected_memories
+        assert body["is_ai_generated"] is True
+        assert body["response_text"] == (f"- {plain_reply}" if sharing else plain_reply)

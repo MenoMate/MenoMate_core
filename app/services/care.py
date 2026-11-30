@@ -4,9 +4,11 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.care_consent import CareConsent
 from app.models.device import Device
 from app.services.ai_context import build_care_context
 from app.services.ai_provider import MockAIProvider, get_ai_provider
+from app.services.care_consent import apply_care_consent_filter, project_care_insights
 from app.services.care_composer import (
     compose_ai_reply,
     cross_check_therapy_profile,
@@ -18,6 +20,7 @@ from app.services.care_topics import (
     LOG_LOOKUP,
     MOOD,
     OUT_OF_SCOPE,
+    PATTERN_SUMMARY,
     PREDICTION,
     CYCLE_STATUS,
     SYMPTOM,
@@ -67,7 +70,6 @@ ACTION_CONNECT_WEARABLE = "connect_wearable"
 ACTION_LOG_PERIOD_START = "log_period_start"
 ACTION_VIEW_THERAPY = "view_therapy"
 ACTION_SEEK_EMERGENCY = "seek_emergency_care"
-ACTION_CALL_DOCTOR = "call_doctor"
 
 ACTION_LABELS = {
     ACTION_OPEN_LOGGER: "Log Symptoms",
@@ -76,14 +78,15 @@ ACTION_LABELS = {
     ACTION_CONNECT_WEARABLE: "Connect Wearable",
     ACTION_LOG_PERIOD_START: "Log Period Start",
     ACTION_VIEW_THERAPY: "Therapy Controls",
-    ACTION_SEEK_EMERGENCY: "Seek Emergency Care",
-    ACTION_CALL_DOCTOR: "Call Doctor / Urgent Care",
+    ACTION_SEEK_EMERGENCY: "Emergency help information",
 }
 
 TIER_INFO = "info"
 TIER_ADVISORY = "advisory"
 TIER_URGENT = "urgent"
 
+# The wearable prototype is still undergoing hardware validation.
+CARE_WEARABLE_VALIDATED = False
 
 def _actions(*ids: str, labels: Optional[Dict[str, str]] = None) -> List[Dict[str, str]]:
     """Build action objects, capped at 3. Per-call `labels` override the
@@ -122,6 +125,8 @@ async def handle_care_interaction(
     intent: Any,
     user_message: Optional[str] = None,
     recent_turns: Optional[List[Dict[str, Any]]] = None,
+    consent_granted: Optional[bool] = None,
+    allowed_categories: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Care interaction router:
@@ -151,7 +156,7 @@ async def handle_care_interaction(
                 "response_text": RED_FLAG_RESPONSE,
                 "is_ai_generated": False,
                 "tier": TIER_URGENT,
-                "actions": _actions(ACTION_SEEK_EMERGENCY, ACTION_CALL_DOCTOR),
+                "actions": _actions(ACTION_SEEK_EMERGENCY),
                 "disclaimer": MEDICAL_DISCLAIMER,
             }
 
@@ -214,49 +219,36 @@ async def handle_care_interaction(
         conf = summary["prediction_confidence"]
         pred_status = summary.get("prediction_status")
 
-        if cycle_day is None:
-            status_prefix = (
-                "You don't have an active cycle in progress yet. "
-                if not next_p
-                else ""
-            )
-        else:
-            status_prefix = (
-                f"You are currently on Day {cycle_day} of your cycle, "
-                f"in the {phase.capitalize()} phase. "
-            )
+        status_prefix = ""
+        if cycle_day is not None:
+            status_prefix = f"You are on Day {cycle_day} of your cycle. "
+            if phase and phase != "unknown":
+                status_prefix += f"Your estimated phase is {phase.replace('_', ' ')}. "
+        elif not next_p:
+            status_prefix = "You don't have an active cycle in progress yet. "
 
-        if next_p:
-            if pred_status == "awaiting_next_start":
-                # Rule F: neutral phrasing, no negative countdown.
-                timeline_str = f"(expected around {next_p}, confidence: {conf})"
-                reply = (
-                    f"{status_prefix}"
-                    f"Your next estimated period was expected around {next_p} {timeline_str}. "
-                    "Log your next period when it starts."
-                )
-            elif days_left is None:
-                timeline_str = f"(predicted: {next_p}, confidence: {conf})"
-                reply = (
-                    f"{status_prefix}"
-                    f"Your next estimated period is around {next_p} {timeline_str}."
-                )
-            elif days_left == 0:
-                timeline_str = f"(predicted for today, confidence: {conf})"
-                reply = (
-                    f"{status_prefix}"
-                    f"Your next estimated period is around {next_p} {timeline_str}."
-                )
-            else:
-                timeline_str = f"(in approximately {days_left} days, confidence: {conf})"
-                reply = (
-                    f"{status_prefix}"
-                    f"Your next estimated period is around {next_p} {timeline_str}."
-                )
-        else:
+        if not next_p:
             reply = (
                 f"{status_prefix}"
                 "More cycle logs are needed before a reliable next-period prediction can be estimated."
+            )
+        elif pred_status == "awaiting_next_start":
+            # Rule F: neutral wording when the estimate has passed.
+            reply = (
+                f"{status_prefix}Your period was estimated around {next_p} ({conf} confidence). "
+                "Log your next period when it starts."
+            )
+        else:
+            if days_left == 0:
+                timing = "today, "
+            elif days_left is not None:
+                unit = "day" if days_left == 1 else "days"
+                timing = f"about {days_left} {unit} away, "
+            else:
+                timing = ""
+            reply = (
+                f"{status_prefix}Your next period is estimated around {next_p} "
+                f"({timing}{conf} confidence)."
             )
 
         return {
@@ -273,6 +265,22 @@ async def handle_care_interaction(
                     else []
                 ),
             ),
+            "disclaimer": MEDICAL_DISCLAIMER,
+        }
+
+    if topic in (DEVICE, THERAPY) and not CARE_WEARABLE_VALIDATED:
+        reply = (
+            "You can discover and pair the MenoMate wearable over Bluetooth from the Device screen. "
+            "Wearable therapy controls are disabled during hardware validation."
+        )
+        if topic == THERAPY:
+            reply = "For general comfort, you can try resting or light movement if comfortable. " + reply
+        return {
+            "intent": intent_str,
+            "response_text": (ADVISORY_LEAD + reply) if advisory else reply,
+            "is_ai_generated": False,
+            "tier": TIER_ADVISORY if advisory else TIER_INFO,
+            "actions": _actions(ACTION_CONNECT_WEARABLE, ACTION_OPEN_LOGGER),
             "disclaimer": MEDICAL_DISCLAIMER,
         }
 
@@ -340,28 +348,63 @@ async def handle_care_interaction(
 
     provider = get_ai_provider()
 
+    # Authoritative server-side consent enforcement (fail-closed):
+    # client-supplied flags can narrow allowed categories, never widen or grant.
+    consent_stmt = select(CareConsent).where(CareConsent.user_id == user_id)
+    consent_res = await db.execute(consent_stmt)
+    consent_row = consent_res.scalar_one_or_none()
+
+    server_granted = bool(consent_row and consent_row.consent_granted) and consent_granted is not False
+    server_categories = (
+        list(consent_row.allowed_categories or []) if server_granted else []
+    )
+    if server_granted and allowed_categories is not None:
+        client_set = set(allowed_categories)
+        effective_categories = [
+            c for c in server_categories if c in client_set
+        ]
+    else:
+        effective_categories = server_categories if server_granted else []
+
+    if not CARE_WEARABLE_VALIDATED:
+        effective_categories = [c for c in effective_categories if c != "device_history"]
+
+    llm_context, llm_facts = apply_care_consent_filter(
+        context,
+        composed.facts,
+        consent_granted=server_granted,
+        allowed_categories=effective_categories,
+    )
+
     care_res = await provider.generate_care_response(
-        context=context,
+        context=llm_context,
         user_message=prompt_text,
         intent=intent_str,
-        facts=composed.facts,
+        facts=llm_facts,
         topic=topic,
-        recent_turns=turns,
+        # A prior Care reply may quote saved records. Only user-authored
+        # chat text is forwarded as conversation history.
+        recent_turns=[
+            {"role": "user", "text": turn["text"]}
+            for turn in turns if turn.get("role") == "user" and isinstance(turn.get("text"), str)
+        ],
     )
     ai_reply = care_res.get("response_text", "")
     followup = care_res.get("followup")
-    therapy_profile = cross_check_therapy_profile(
-        care_res.get("therapy_profile"), composed.facts
+    therapy_profile = (
+        cross_check_therapy_profile(care_res.get("therapy_profile"), composed.facts)
+        if CARE_WEARABLE_VALIDATED else None
     )
     is_ai = care_res.get("is_ai_generated", False)
 
     # Validation gates MODEL output only: deterministic providers (Mock)
     # render composer frames that are fact-built by construction.
-    if is_ai and not validate_explained_text(ai_reply, composed.facts):
+    blocked_profile = not CARE_WEARABLE_VALIDATED and care_res.get("therapy_profile") is not None
+    if is_ai and (blocked_profile or not validate_explained_text(ai_reply, llm_facts)):
         # Reject invented numbers/dates/clinical overreach: fall back to
         # the deterministic Mock reply. Never expose validation internals.
         mock = MockAIProvider()
-        ai_reply = await mock.generate_reply(context, prompt_text, intent_str)
+        ai_reply = await mock.generate_reply(llm_context, prompt_text, intent_str)
         followup = None
         therapy_profile = None
         is_ai = False
@@ -394,6 +437,9 @@ async def handle_care_interaction(
         action_ids.append(ACTION_CONNECT_WEARABLE)
     if topic in (SYMPTOM, MOOD, LOG_LOOKUP) or advisory:
         action_ids.append(ACTION_OPEN_LOGGER)
+    if topic == PATTERN_SUMMARY:
+        action_ids.append(ACTION_OPEN_HISTORY)
+        action_ids.append(ACTION_OPEN_LOGGER)
     if topic == THERAPY and ACTION_OPEN_LOGGER not in action_ids:
         action_ids.append(ACTION_OPEN_LOGGER)
 
@@ -405,4 +451,7 @@ async def handle_care_interaction(
         "actions": _actions(*action_ids, labels=action_labels),
         "disclaimer": MEDICAL_DISCLAIMER,
         "therapy_profile": therapy_profile,
+        "insights": project_care_insights(
+            context.get("insights"), effective_categories, include_card_details=True,
+        )[:3],
     }

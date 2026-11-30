@@ -20,6 +20,15 @@ from app.services.prediction_ledger import maybe_record_served_prediction
 from app.services.timezone import user_today, user_today_for
 
 
+def _observed_period_lengths(periods: List[Cycle], today: date) -> List[int]:
+    return [
+        length
+        for period in periods
+        if period.period_end is not None and period.period_start <= period.period_end <= today
+        if (length := calculate_period_length(period)) is not None
+    ]
+
+
 async def get_current_cycle_summary(
     db: AsyncSession,
     user_id: uuid.UUID,
@@ -68,8 +77,8 @@ async def get_current_cycle_summary(
             "prediction_status": None,
             "prediction_confidence": "insufficient_data",
             "prediction_source": "insufficient_data",
-            "average_cycle_length": usual_cycle,
-            "average_period_length": usual_period,
+            "average_cycle_length": None,
+            "average_period_length": None,
             "today_log": None,
             "recent_pain_avg": None,
             "frequent_symptoms": [],
@@ -78,13 +87,9 @@ async def get_current_cycle_summary(
     started_periods = [p for p in all_periods if p.period_start <= today]
     future_periods = [p for p in all_periods if p.period_start > today]
 
-    # Calculate average period length
-    completed_periods = [p for p in all_periods if p.period_end]
-    if completed_periods:
-        period_durations = [calculate_period_length(p) for p in completed_periods if calculate_period_length(p)]
-        avg_period_len = round(sum(period_durations) / len(period_durations)) if period_durations else (usual_period or 5)
-    else:
-        avg_period_len = usual_period or 5
+    period_durations = _observed_period_lengths(started_periods, today)
+    avg_period_len = round(sum(period_durations) / len(period_durations)) if period_durations else None
+    phase_period_len = avg_period_len if avg_period_len is not None else (usual_period or 5)
 
     # Check for active ongoing cycle (period_end is None and started <= today)
     ongoing_period = next((p for p in reversed(all_periods) if p.period_end is None and p.period_start <= today), None)
@@ -141,7 +146,7 @@ async def get_current_cycle_summary(
             cycle_day=current_cycle_day,
             cycle_length=predicted_length,
             is_bleeding=is_bleeding,
-            period_length=avg_period_len,
+            period_length=phase_period_len,
         )
     else:
         # Only future periods exist (e.g., period start logged for tomorrow)
@@ -157,7 +162,7 @@ async def get_current_cycle_summary(
         confidence = "high"
         source = "user_logged"
 
-    avg_cycle_len = round(sum(cycle_lengths) / len(cycle_lengths)) if cycle_lengths else (usual_cycle or None)
+    avg_cycle_len = round(sum(cycle_lengths) / len(cycle_lengths)) if cycle_lengths else None
 
     # Phase 3 instrumentation (observational only): snapshot the served model
     # prediction into the ledger. Never alters the computed summary. The
@@ -278,7 +283,7 @@ async def get_history_summary(
     symptom_counts = dict(Counter(all_symp_types).most_common())
 
     avg_cycle = round(sum(cycle_lengths) / len(cycle_lengths), 1) if cycle_lengths else None
-    period_lens = [calculate_period_length(p) for p in periods if calculate_period_length(p)]
+    period_lens = _observed_period_lengths(periods, today)
     avg_period = round(sum(period_lens) / len(period_lens), 1) if period_lens else None
 
     # Variability std dev

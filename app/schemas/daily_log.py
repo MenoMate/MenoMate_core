@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from enum import Enum
 import json
 from typing import List, Optional
@@ -120,13 +120,6 @@ class DailyLogCreate(BaseModel):
             if item not in seen:
                 seen.append(item)
         return seen
-
-    @field_validator("log_date")
-    @classmethod
-    def validate_log_date(cls, v: Optional[date]) -> Optional[date]:
-        if v and v > date.today() + timedelta(days=1):
-            raise ValueError("log_date cannot be in the future")
-        return v
 
 
 class DailyLogUpdate(BaseModel):

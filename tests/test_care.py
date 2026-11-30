@@ -36,6 +36,7 @@ async def test_care_deterministic_cycle_inquiry(async_client: AsyncClient, auth_
     data_no = res_no_data.json()
     assert data_no["is_ai_generated"] is False
     assert "disclaimer" in data_no
+    assert [action["id"] for action in data_no["actions"]] == ["log_period_start"]
 
     # Onboard with cycle (name is required by the onboarding contract §2.1)
     onboard_res = await async_client.post(
@@ -60,6 +61,82 @@ async def test_care_deterministic_cycle_inquiry(async_client: AsyncClient, auth_
     assert data["is_ai_generated"] is False
     assert "Day" in data["response_text"]
     assert "disclaimer" in data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, remaining, timing",
+    [
+        ("upcoming", 5, "about 5 days away"),
+        ("today", 0, "today"),
+        ("upcoming", None, "moderate confidence"),
+        ("awaiting_next_start", 0, "was estimated"),
+    ],
+)
+async def test_care_period_estimate_mentions_date_once(
+    async_client, auth_headers, monkeypatch, status, remaining, timing,
+):
+    predicted_date = "2026-12-06"
+    summary = AsyncMock(return_value={
+        "has_data": True,
+        "current_cycle_day": 19,
+        "phase": "luteal",
+        "predicted_next_period": predicted_date,
+        "days_until_next_period": remaining,
+        "prediction_confidence": "moderate",
+        "prediction_status": status,
+    })
+    monkeypatch.setattr("app.services.care.get_current_cycle_summary", summary)
+
+    res = await async_client.post(
+        "/api/v1/care/interactions",
+        headers=auth_headers,
+        json={"intent": "cycle_insight", "user_message": "When is my next period?"},
+    )
+
+    assert res.status_code == 200
+    data = res.json()
+    reply = data["response_text"]
+    assert data["is_ai_generated"] is False
+    assert reply.count(predicted_date) == 1
+    assert "Your estimated phase is luteal." in reply
+    assert timing in reply
+    action_ids = [action["id"] for action in data["actions"]]
+    assert action_ids[:2] == ["open_calendar", "open_history"]
+    if status == "awaiting_next_start":
+        assert action_ids[2:] == ["log_period_start"]
+        assert "Log your next period when it starts" in reply
+        assert "today" not in reply
+    else:
+        assert action_ids[2:] == []
+
+
+@pytest.mark.asyncio
+async def test_care_cycle_phase_without_prediction_keeps_fallback(
+    async_client, auth_headers, monkeypatch,
+):
+    monkeypatch.setattr(
+        "app.services.care.get_current_cycle_summary",
+        AsyncMock(return_value={
+            "has_data": True,
+            "current_cycle_day": 5,
+            "phase": "unknown",
+            "predicted_next_period": None,
+            "days_until_next_period": None,
+            "prediction_confidence": "insufficient_data",
+        }),
+    )
+    res = await async_client.post(
+        "/api/v1/care/interactions",
+        headers=auth_headers,
+        json={"intent": "cycle_insight", "user_message": "What's happening today?"},
+    )
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["is_ai_generated"] is False
+    assert "More cycle logs are needed" in data["response_text"]
+    assert "Your estimated phase is unknown" not in data["response_text"]
 
 
 @pytest.mark.asyncio
@@ -149,8 +226,9 @@ async def test_care_red_flag_emergency_triage(async_client: AsyncClient, auth_he
     d1 = res1.json()
     assert d1["is_ai_generated"] is False
     assert "URGENT CLINICAL SAFETY ADVISORY" in d1["response_text"]
-    assert [a["id"] for a in d1["actions"]] == ["seek_emergency_care", "call_doctor"]
-    assert "Seek Emergency Care" in [a["label"] for a in d1["actions"]]
+    assert d1["tier"] == "urgent"
+    assert d1["actions"] == [{"id": "seek_emergency_care", "label": "Emergency help information"}]
+    assert "seek immediate medical attention" in d1["response_text"]
 
     # 2. Test heavy bleeding / hemorrhaging
     res2 = await async_client.post(
@@ -344,7 +422,13 @@ async def test_groq_provider_model_replaceable():
 
 
 @pytest.mark.asyncio
-async def test_care_interaction_with_groq_mock_provider(async_client: AsyncClient, auth_headers: dict):
+async def test_care_interaction_with_groq_mock_provider(async_client: AsyncClient, auth_headers: dict, monkeypatch):
+    monkeypatch.setattr("app.services.care.CARE_WEARABLE_VALIDATED", True)
+    consent = await async_client.put(
+        "/api/v1/care/consent", headers=auth_headers,
+        json={"consent_granted": True, "allowed_categories": ["daily_logs", "device_history"]},
+    )
+    assert consent.status_code == 200
     mock_client = make_mock_groq_client(
         json.dumps({
             "response": "At your current pain level, Moderate warmth has provided comfortable relief in past sessions.",
@@ -391,7 +475,7 @@ async def test_care_red_flag_overrides_groq_ai(async_client: AsyncClient, auth_h
     assert data["is_ai_generated"] is False
     assert data["therapy_profile"] is None
     assert "URGENT CLINICAL SAFETY ADVISORY" in data["response_text"]
-    assert [a["id"] for a in data["actions"]] == ["seek_emergency_care", "call_doctor"]
+    assert [a["id"] for a in data["actions"]] == ["seek_emergency_care"]
     # Verify AI provider was NEVER invoked
     mock_client.chat.completions.create.assert_not_awaited()
 
