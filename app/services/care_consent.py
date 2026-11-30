@@ -134,7 +134,7 @@ def _project(values, topic, allowed):
                 result[key] = _scalars(value, ("cramps", "headache", "back_pain", "nausea",
                                                "bloating", "low_energy", "breast_tenderness",
                                                "acne", "sleep_difficulty", "appetite_change", "dizziness"))
-            elif key in ("recent_cycle_lengths", "frequent_symptoms", "recent_symptoms", "recent_mood"):
+            elif key in ("recent_cycle_lengths", "frequent_symptoms", "recent_symptoms"):
                 result[key] = [item for item in _items(value) if _scalar(item)]
             elif _scalar(value):
                 result[key] = value

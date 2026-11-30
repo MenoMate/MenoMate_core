@@ -408,3 +408,16 @@ def test_nested_pattern_evidence_respects_data_provenance():
     assert [item["insight_type"] for item in both["insights"]] == ["frequent_symptom", "cycle_day_pattern"]
     assert both["tracking_completeness"] == {"logged_days": 6, "complete_cycles": 3}
     assert both["memories"] == [{"key": "tone", "value": "brief"}]
+
+
+def test_mood_projection_preserves_consented_scalar_and_excludes_unrelated_fields():
+    context = {"intent": "symptom_insight", "topic": "mood"}
+    facts = {"recent_mood": "calm, tired", "today_pain": 0, "cycle_day": 8}
+    _, allowed = apply_care_consent_filter(
+        context, facts, consent_granted=True, allowed_categories=["daily_logs"],
+    )
+    assert allowed == {"recent_mood": "calm, tired", "today_pain": 0}
+    _, cycles_only = apply_care_consent_filter(
+        context, facts, consent_granted=True, allowed_categories=["cycles"],
+    )
+    assert cycles_only == {"cycle_day": 8}
