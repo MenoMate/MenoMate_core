@@ -26,10 +26,11 @@ async def test_mock_quotes_logged_symptoms_not_in_message():
 
 
 @pytest.mark.asyncio
-async def test_mock_names_absence_instead_of_inventing():
+async def test_mock_answers_named_symptom_without_assuming_missing_logs():
     mock = MockAIProvider()
     text = await mock.generate_reply(_ctx(recent_logs=[]), "cramps again")
-    assert "nothing" in text and "cramps" in text
+    assert "cramps" in text
+    assert "nothing" not in text
     assert "None" not in text
 
 
@@ -68,7 +69,8 @@ async def test_mock_insufficient_history_frame():
     context = _ctx(topic="therapy", current_pain=5, has_history=False,
                    recent_pattern={})
     text = await mock.generate_reply(context, "what helps cramps", intent="pain_help")
-    assert "can't personalize from history yet" in text
+    assert "isn't enough shared information" in text
+    assert "gentle setting" not in text
 
 
 @pytest.mark.asyncio
@@ -81,13 +83,13 @@ async def test_mock_no_pain_needs_no_therapy():
 
 
 @pytest.mark.asyncio
-async def test_mock_prediction_line_where_available():
+async def test_mock_omits_unrelated_prediction():
     mock = MockAIProvider()
     context = _ctx(topic="wellness_general", predicted_next_period="2026-10-01",
                    prediction_confidence="moderate")
     text = await mock.generate_reply(context, "how am I doing", intent="wellness_help")
-    assert "2026-10-01" in text
-    assert "moderate" in text
+    assert "2026-10-01" not in text
+    assert "moderate" not in text
 
 
 @pytest.mark.asyncio
