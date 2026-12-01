@@ -586,7 +586,11 @@ async def test_pattern_summary_uses_a_saved_preference_only_when_shared(
         )
         assert result.status_code == 200
         body = result.json()
-        payload = json.loads(completions.await_args.kwargs["messages"][1]["content"])
+        messages = completions.await_args.kwargs["messages"]
+        assert messages[0]["role"] == "system"
+        assert "lead with the strongest relevant recorded observation" in messages[0]["content"]
+        assert "what the shared records can support" in messages[0]["content"]
+        payload = json.loads(messages[1]["content"])
         assert payload["topic"] == "pattern_summary"
         expected_memories = [preference] if sharing else []
         assert payload["facts"].get("memories", []) == expected_memories
