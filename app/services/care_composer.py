@@ -93,12 +93,11 @@ def _symptom_entries(log: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _rated_label(entry: Dict[str, Any]) -> str:
+    label = entry["type"].replace("_", " ")
     severity = entry.get("severity")
-    if isinstance(severity, bool):
-        return entry["type"]
-    if isinstance(severity, (int, float)):
-        return f"{entry['type']} (severity {int(severity)})"
-    return entry["type"]
+    if isinstance(severity, (int, float)) and not isinstance(severity, bool) and severity > 0:
+        return f"{label} (severity {int(severity)})"
+    return label
 
 
 def _symptom_facts(context: Dict[str, Any]) -> Dict[str, Any]:
@@ -378,19 +377,6 @@ def cross_check_therapy_profile(
     return profile
 
 
-def _day_phase_line(facts: Dict[str, Any]) -> str:
-    """Honest day/phase anchor that never renders 'None'."""
-    day = facts.get("cycle_day")
-    phase = facts.get("phase")
-    if day is not None and phase:
-        return f"day {day}, {phase} phase"
-    if phase:
-        return f"{phase} phase"
-    if day is not None:
-        return f"day {day} of your cycle"
-    return "your cycle"
-
-
 def _join_words(words: List[str]) -> str:
     words = [str(w) for w in words if w]
     if not words:
@@ -408,7 +394,6 @@ def render_deterministic_reply(composed: ComposedReply) -> str:
     Never invents values; names absence instead.
     """
     facts = composed.facts
-    anchor = _day_phase_line(facts)
 
     if composed.topic == LOG_LOOKUP and composed.base_text:
         return composed.base_text
@@ -430,59 +415,58 @@ def render_deterministic_reply(composed: ComposedReply) -> str:
                 "I don't have enough shared cycle and daily-log records to identify a pattern. "
                 "You can review which records Care can use in Care privacy."
             )
-        notes = completeness.get("missing_data_notes") or []
-        note_str = f" {notes[0]}" if notes else ""
+        unit = "day" if logged_days == 1 else "days"
         return (
-            f"Around {anchor}, there isn't enough logged history yet to identify "
-            f"reliable longitudinal patterns ({logged_days} logged days).{note_str} "
-            "Keep logging symptoms and cycles so I can summarize your personal trends."
+            f"You've shared {logged_days} logged {unit}. That isn't enough evidence "
+            "to tell whether symptoms repeat across cycles. "
+            "Try noting when a symptom starts and again if it returns."
         )
 
     if composed.topic == SYMPTOM:
         recent = facts.get("recent_symptoms") or []
-        severities = facts.get("symptom_severities") or {}
-        rated = [
-            _rated_label({"type": t, "severity": severities.get(t)}) for t in recent
+        mentioned = facts.get("mentioned") or []
+        recent_labels = [
+            t.replace("_", " ") if t != "headache" else "headaches" for t in recent
         ]
-        recent_phrase = _join_words(rated)
-        mentioned = _join_words(facts.get("mentioned") or [])
-        pain = facts.get("today_pain")
-        pain_line = f" Today's logged pain is {pain}." if pain is not None else ""
-        if recent_phrase:
+        relevant = [label for label in mentioned if label in recent_labels]
+        record = f" Your recent logs also mention {_join_words(relevant)}." if relevant else ""
+        if "headaches" in mentioned:
+            # NHS: https://www.nhs.uk/symptoms/headaches/
             return (
-                f"Your recent logs show {recent_phrase} (around {anchor}).{pain_line} "
-                "Gentle warmth, light movement, or rest can help with cramp-like "
-                "discomfort. If pain feels unusually sharp or severe, consider "
-                "speaking with a healthcare professional."
+                "For a mild headache, drink water and take a break from screens."
+                f"{record} If headaches keep returning or get worse, speak with a "
+                "healthcare professional."
+            )
+        if "cramps" in mentioned:
+            # NHS: https://www.nhs.uk/symptoms/period-pain/
+            return (
+                "For period cramps, try a warm bath or an easy walk if it feels comfortable."
+                f"{record} If cramps regularly disrupt your usual activities, speak with "
+                "a healthcare professional."
             )
         if mentioned:
             return (
-                f"You mentioned {mentioned} — nothing like that is logged in the "
-                f"last 7 days, so I'm going by what you told me (around {anchor})."
-                f"{pain_line} Gentle warmth, light movement, or rest can help with "
-                "cramp-like discomfort. If pain feels unusually sharp or severe, "
-                "consider speaking with a healthcare professional."
+                f"You mentioned {_join_words(mentioned)}.{record} "
+                "Note when it started and how it affects your day. If it keeps "
+                "returning or gets worse, speak with a healthcare professional."
             )
-        return (
-            f"Nothing logged in the last 7 days (around {anchor}).{pain_line} "
-            "If cramps or other symptoms come up, log them and I can factor them in. "
-            "If pain feels unusually sharp or severe, consider speaking with a "
-            "healthcare professional."
-        )
+        if recent_labels:
+            return (
+                f"Your recent shared logs mention {_join_words(recent_labels)}. "
+                "Which symptom would you like help with today?"
+            )
+        return "What symptom are you noticing, and when did it start?"
 
     if composed.topic == MOOD:
         mood = facts.get("recent_mood")
-        if mood:
-            return (
-                f"You logged feeling {mood} recently (around {anchor}). Quiet moments "
-                "for yourself, gentle walks, and steady sleep can help you feel more "
-                "grounded. If mood changes feel unmanageable, a professional can "
-                "offer personalized support."
-            )
+        record = (
+            f"Your recent shared logs mention feeling {mood.replace('_', ' ')}. "
+            if isinstance(mood, str) and mood else ""
+        )
         return (
-            f"No mood logged recently (around {anchor}). Quiet moments for yourself, "
-            "gentle walks, and steady sleep can help you feel more grounded. If mood "
-            "changes feel unmanageable, a professional can offer personalized support."
+            f"{record}If you notice a change in mood, jot down when it began and "
+            "whether it affected your sleep or usual activities. If it regularly "
+            "disrupts your day, consider speaking with a healthcare professional."
         )
 
     if composed.topic == THERAPY:
@@ -512,24 +496,9 @@ def render_deterministic_reply(composed: ComposedReply) -> str:
                 f"For your current pain ({pain}), the approved {recommended.capitalize()} "
                 "setup applies — log the session and I'll learn what helps you."
             )
-        return (
-            "No prior therapy sessions recorded, so I can't personalize from history yet. "
-            "A gentle setting is a calm place to start — log the session and I'll learn "
-            "what helps you."
-        )
+        return "There isn't enough shared information to suggest a wearable setting."
 
-    # wellness_general and any other topic: day/phase anchor + prediction
-    # line where available.
-    prediction = facts.get("predicted_next_period")
-    if prediction:
-        conf = facts.get("prediction_confidence")
-        conf_line = f" ({conf} confidence)" if conf else ""
-        return (
-            f"Around {anchor}, tracking symptoms helps build a clearer picture of your "
-            f"rhythms. Your next period is estimated around {prediction}{conf_line}."
-        )
     return (
-        f"Around {anchor}, tracking symptoms helps build a clearer picture of your "
-        "rhythms. If health concerns come up, a healthcare provider is best suited "
-        "to guide you."
+        "I can help with menstrual wellness or explain something you noticed in your "
+        "cycle or check-ins. What would you like to understand?"
     )

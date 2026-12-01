@@ -190,7 +190,7 @@ async def test_model_can_only_use_facts_permitted_by_consent(
         assert body["response_text"] == reply
     else:
         assert "pain rating" not in body["response_text"].lower()
-        assert "around day 4" in body["response_text"]
+        assert "around day 4" not in body["response_text"]
         assert "cramps" in body["response_text"].lower()
 
 
@@ -326,7 +326,7 @@ async def _seed_cramps_day(client, headers, day_offset: int, severity: int, pain
 
 
 @pytest.mark.asyncio
-async def test_care_quotes_logged_cramps_with_severity(
+async def test_care_mentions_matching_cramps_without_overloading_reply(
     async_client: AsyncClient, auth_headers: dict
 ):
     await _seed_cramps_day(async_client, auth_headers, 1, 6, pain=6)
@@ -342,7 +342,8 @@ async def test_care_quotes_logged_cramps_with_severity(
     assert res.status_code == 200
     text = res.json()["response_text"]
     assert "cramps" in text
-    assert "severity 6" in text
+    assert "recent logs also mention cramps" in text
+    assert "severity 6" not in text
 
 
 @pytest.mark.asyncio
@@ -528,7 +529,7 @@ async def test_care_quick_prompt_uses_only_shared_pattern_evidence(
     assert sparse_payload["facts"]["tracking_completeness"]["logged_days"] == 1
     assert sparse["is_ai_generated"] is False
     assert sparse["insights"] == []
-    assert "isn't enough logged history" in sparse["response_text"]
+    assert "isn't enough evidence" in sparse["response_text"]
     assert "1 logged day" in sparse["response_text"]
     assert "99" not in sparse["response_text"]
 
@@ -597,3 +598,37 @@ async def test_pattern_summary_uses_a_saved_preference_only_when_shared(
         assert payload["context"].get("memories", []) == expected_memories
         assert body["is_ai_generated"] is True
         assert body["response_text"] == (f"- {plain_reply}" if sharing else plain_reply)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headache_logged", [False, True])
+async def test_headache_fallback_uses_only_relevant_logs(headache_logged):
+    from app.services.ai_provider import MockAIProvider
+
+    symptoms = [{"type": "low_energy", "severity": 0}]
+    if headache_logged:
+        symptoms.append({"type": "headache", "severity": 0})
+    reply = await MockAIProvider().generate_reply(
+        {"topic": "symptom", "phase": "ovulation", "cycle_day": 15,
+         "recent_logs": [{"symptoms": symptoms}]},
+        "What if I am having headache",
+    )
+    assert reply.startswith("For a mild headache")
+    assert ("recent logs also mention headaches" in reply) is headache_logged
+    for unrelated in ("cramp", "severity 0", "low_energy", "ovulation"):
+        assert unrelated not in reply
+
+
+@pytest.mark.asyncio
+async def test_fallback_does_not_infer_absent_records_or_add_unrelated_forecast():
+    from app.services.ai_provider import MockAIProvider
+
+    provider = MockAIProvider()
+    reply = await provider.generate_reply({"topic": "symptom"}, "Help with symptoms")
+    assert "What symptom" in reply
+    reply = await provider.generate_reply({"topic": "mood"}, "I feel low")
+    assert "No mood logged" not in reply
+    reply = await provider.generate_reply(
+        {"topic": "wellness_general", "predicted_next_period": "2026-12-06"},
+        "What can Care help me with?",
+    )
+    assert "2026-12-06" not in reply
