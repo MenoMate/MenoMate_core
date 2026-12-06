@@ -1,5 +1,5 @@
 from typing import List, Optional, Union
-from pydantic import field_validator, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 INSECURE_PLACEHOLDER_SECRETS = {
@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     SUPABASE_URL: str
     SUPABASE_JWT_SECRET: Optional[str] = None
     SUPABASE_JWKS_URL: Optional[str] = None
+    SUPABASE_SERVICE_ROLE_KEY: Optional[SecretStr] = None
 
     ALLOWED_ORIGINS: Union[List[str], str] = "*"
     AUTO_CREATE_TABLES: bool = False
