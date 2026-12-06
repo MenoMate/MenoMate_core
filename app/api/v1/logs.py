@@ -97,7 +97,7 @@ async def query_logs(
     description=(
         "Full replacement/upsert for the specified calendar date. Replaces pain score, mood, discharge, "
         "flow, notes, and child symptoms completely. For partial field updates without overwriting unmentioned "
-        "fields, use PATCH /logs/{log_id} instead."
+        "fields, use PATCH /logs/{log_id} instead. Omit daily_impact to preserve it for older clients; null clears it."
     ),
 )
 async def upsert_daily_log(
@@ -127,11 +127,24 @@ async def upsert_daily_log(
         for item in payload.symptoms
     ]
 
+    impact = payload.daily_impact.value if payload.daily_impact is not None else None
+
+    def replace_existing(log: DailyLog) -> None:
+        log.pain = payload.pain
+        log.mood = encode_moods(payload.mood)
+        log.discharge = payload.discharge.value if payload.discharge else None
+        log.flow = payload.flow.value if payload.flow else None
+        log.notes = payload.notes
+        log.symptoms = symptom_objects
+        if "daily_impact" in payload.model_fields_set:
+            log.daily_impact = impact
+
     if daily_log is None:
         daily_log = DailyLog(
             user_id=current_user_id,
             log_date=log_date,
             pain=payload.pain,
+            daily_impact=impact,
             mood=encode_moods(payload.mood),
             discharge=payload.discharge.value if payload.discharge else None,
             flow=payload.flow.value if payload.flow else None,
@@ -140,12 +153,7 @@ async def upsert_daily_log(
         )
         db.add(daily_log)
     else:
-        daily_log.pain = payload.pain
-        daily_log.mood = encode_moods(payload.mood)
-        daily_log.discharge = payload.discharge.value if payload.discharge else None
-        daily_log.flow = payload.flow.value if payload.flow else None
-        daily_log.notes = payload.notes
-        daily_log.symptoms = symptom_objects
+        replace_existing(daily_log)
 
     try:
         await db.commit()
@@ -156,12 +164,7 @@ async def upsert_daily_log(
         res = await db.execute(stmt)
         existing = res.scalar_one_or_none()
         if existing:
-            existing.pain = payload.pain
-            existing.mood = encode_moods(payload.mood)
-            existing.discharge = payload.discharge.value if payload.discharge else None
-            existing.flow = payload.flow.value if payload.flow else None
-            existing.notes = payload.notes
-            existing.symptoms = symptom_objects
+            replace_existing(existing)
             await db.commit()
             await db.refresh(existing, ["symptoms"])
             return existing
@@ -199,6 +202,8 @@ async def update_daily_log(
 
     if "pain" in fields_set:
         daily_log.pain = payload.pain
+    if "daily_impact" in fields_set:
+        daily_log.daily_impact = payload.daily_impact.value if payload.daily_impact is not None else None
     if "mood" in fields_set:
         daily_log.mood = encode_moods(payload.mood)
     if "discharge" in fields_set:

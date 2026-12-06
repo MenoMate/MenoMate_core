@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS public.daily_logs (
     -- Nullable pain: NULL = not provided; 0 = explicitly logged no pain.
     -- The CHECK passes on NULL (unknown) by SQL semantics.
     pain INTEGER CHECK (pain >= 0 AND pain <= 10),
+    daily_impact VARCHAR(8) CONSTRAINT ck_daily_logs_daily_impact CHECK (daily_impact IN ('none', 'some', 'major')),
     -- Multi-select moods as a JSON array string; NULL = none logged.
     mood TEXT,
     discharge VARCHAR(32),

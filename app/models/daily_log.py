@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime, timezone
 from typing import List, Optional, TYPE_CHECKING
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import Uuid
 
@@ -20,6 +20,7 @@ class DailyLog(Base):
     __tablename__ = "daily_logs"
     __table_args__ = (
         UniqueConstraint("user_id", "log_date", name="uq_user_log_date"),
+        CheckConstraint("daily_impact IN ('none', 'some', 'major')", name="ck_daily_logs_daily_impact"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -34,6 +35,7 @@ class DailyLog(Base):
     # value; 0 = user intentionally logged no pain. Historical rows keep
     # their stored 0 (never reinterpreted as missing).
     pain: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    daily_impact: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
     # Multi-select moods serialized as a JSON array string (e.g.
     # '["happy", "calm"]'); NULL = none logged. Legacy bare strings
     # ("happy") remain readable via the tolerant response parser.

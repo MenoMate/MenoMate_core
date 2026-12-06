@@ -419,3 +419,39 @@ async def test_flow_absent_means_unset(async_client: AsyncClient, auth_headers: 
     assert res.status_code in (200, 201)
     assert res.json()["flow"] is None
     assert res.json()["discharge"] is None
+
+
+@pytest.mark.asyncio
+async def test_optional_daily_impact_round_trip_and_old_client_compatibility(async_client, auth_headers):
+    today = str(LOG_TEST_INSTANT.date())
+    payload = {"log_date": today, "pain": 0}
+    first = await async_client.post("/api/v1/logs", headers=auth_headers, json=payload)
+    assert first.status_code == 200
+    assert first.json()["daily_impact"] is None
+
+    for value in ("none", "some", "major"):
+        response = await async_client.post(
+            "/api/v1/logs", headers=auth_headers, json={**payload, "daily_impact": value},
+        )
+        assert response.status_code == 200
+        assert response.json()["daily_impact"] == value
+        assert response.json()["id"] == first.json()["id"]
+
+    older_client = await async_client.post("/api/v1/logs", headers=auth_headers, json=payload)
+    assert older_client.json()["daily_impact"] == "major"
+    invalid = await async_client.post(
+        "/api/v1/logs", headers=auth_headers, json={**payload, "daily_impact": "invalid"},
+    )
+    assert invalid.status_code == 422
+
+    fetched = await async_client.get(f"/api/v1/logs/{today}", headers=auth_headers)
+    assert fetched.json()["daily_impact"] == "major"
+    clear = await async_client.post(
+        "/api/v1/logs", headers=auth_headers, json={**payload, "daily_impact": None},
+    )
+    assert clear.json()["daily_impact"] is None
+
+    patched = await async_client.patch(
+        f"/api/v1/logs/{first.json()['id']}", headers=auth_headers, json={"daily_impact": "some"},
+    )
+    assert patched.json()["daily_impact"] == "some"
