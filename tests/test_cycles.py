@@ -302,3 +302,55 @@ async def test_remove_mistaken_period_leaves_prior_cycle_and_daily_log(
     assert ledger[0].basis_start == basis
     assert ledger[0].resolved_actual_start is None
     assert ledger[0].error_days is None
+
+
+@pytest.mark.asyncio
+async def test_removing_mistaken_start_restores_cycle_day_and_forecast(
+    async_client, auth_headers,
+):
+    today = datetime.now(timezone.utc).date()
+    first = today - timedelta(days=22)
+    last = first + timedelta(days=5)
+    corrected = first + timedelta(days=1)
+    previous = await async_client.post(
+        "/api/v1/cycles",
+        headers=auth_headers,
+        json={"period_start": str(first), "period_end": str(last)},
+    )
+    assert previous.status_code == 201, previous.text
+    profile = await async_client.patch(
+        "/api/v1/profile",
+        headers=auth_headers,
+        json={"usual_cycle_days": 28},
+    )
+    assert profile.status_code == 200, profile.text
+    wrong = await async_client.post(
+        "/api/v1/cycles",
+        headers=auth_headers,
+        json={"period_start": str(today)},
+    )
+    assert wrong.status_code == 201, wrong.text
+    current = "/api/v1/cycles/current"
+    restarted = await async_client.get(current, headers=auth_headers)
+    assert restarted.json()["current_cycle_day"] == 1
+
+    removal = await async_client.delete(
+        f"/api/v1/cycles/{wrong.json()['id']}", headers=auth_headers,
+    )
+    assert removal.status_code == 204
+    restored = (await async_client.get(current, headers=auth_headers)).json()
+    assert restored["latest_period_start"] == str(first)
+    assert restored["latest_period_end"] == str(last)
+    assert restored["is_bleeding"] is False
+    assert restored["current_cycle_day"] == 23
+    assert restored["predicted_next_period"] == str(first + timedelta(days=28))
+
+    changed = await async_client.patch(
+        f"/api/v1/cycles/{previous.json()['id']}",
+        headers=auth_headers,
+        json={"period_start": str(corrected), "period_end": str(last)},
+    )
+    assert changed.status_code == 200, changed.text
+    updated = (await async_client.get(current, headers=auth_headers)).json()
+    assert updated["current_cycle_day"] == 22
+    assert updated["predicted_next_period"] == str(corrected + timedelta(days=28))
