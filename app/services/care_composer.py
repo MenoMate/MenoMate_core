@@ -430,6 +430,11 @@ def render_deterministic_reply(composed: ComposedReply) -> str:
         ]
         relevant = [label for label in mentioned if label in recent_labels]
         record = f" Your recent logs also mention {_join_words(relevant)}." if relevant else ""
+        if len(mentioned) > 1:
+            return (
+                f"You mentioned {_join_words(mentioned)}.{record} "
+                "Which is bothering you most, and when did it start?"
+            )
         if "headaches" in mentioned:
             # NHS: https://www.nhs.uk/symptoms/headaches/
             return (

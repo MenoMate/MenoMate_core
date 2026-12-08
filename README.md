@@ -18,6 +18,10 @@ MenoMate Core acts as the single authoritative backend and database access layer
 
 ---
 
+## Account data controls
+
+`GET /api/v1/account/export` returns user-owned application records as JSON. `DELETE /api/v1/account` hard-deletes the authenticated Supabase Auth user. Configure `SUPABASE_SERVICE_ROLE_KEY` only on Core to enable deletion. The production `profiles.user_id` foreign key to `auth.users(id)` must use `ON DELETE CASCADE` so removal deletes the user's application records in the same operation. Confirm this on the target database and use a synthetic account for the first live check. No live configuration is changed by this patch.
+
 ## 2. Architecture & Boundaries
 
 ```text

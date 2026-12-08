@@ -70,6 +70,9 @@ There is **no `0001` file** — the implied `0001` is the initial schema itself 
 | `0007_reproductive_aging_context_v1.sql` | `reproductive_aging_contexts` singleton + RLS |
 | `0008_nullable_daily_log_pain.sql` | `daily_logs.pain` nullable (NULL = missing; 0 = explicit no pain); drops NOT NULL/DEFAULT 0; historical 0s untouched |
 | `0009_mood_text_multiselect.sql` | `daily_logs.mood` → TEXT (JSON-array multi-select; NULL = none logged) |
+| `0010_care_personalization_v1.sql` | Care preferences and saved memory |
+| `0011_care_consent_v1.sql` | Saved-record sharing choices |
+| `0012_daily_log_daily_impact.sql` | Nullable daily impact; existing entries stay unreported. Deploy Core with this migration before updating Mobile. |
 
 `0008`/`0009` are numbered after the reproductive sequence to preserve deterministic ordering without rewriting production history. Do not invent migration numbers. Each reproductive/health migration creates its tables, indexes, and default-deny RLS together; all are additive, idempotent (`IF NOT EXISTS`), with no backfill and no data rewrite. Rollback of an additive migration is `DROP TABLE IF EXISTS <new tables>` in reverse order.
 

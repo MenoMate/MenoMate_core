@@ -632,3 +632,38 @@ async def test_fallback_does_not_infer_absent_records_or_add_unrelated_forecast(
         "What can Care help me with?",
     )
     assert "2026-12-06" not in reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_fake_groq", [False, True])
+async def test_mixed_symptoms_are_addressed_with_sharing_off(
+    async_client, auth_headers, use_fake_groq
+):
+    provider_client = None
+    if use_fake_groq:
+        provider_client = _groq({
+            "response": "You mentioned headaches and bloating. Which is bothering you more?",
+            "followup": None,
+            "therapy_profile": None,
+        })
+    result = await async_client.post(
+        "/api/v1/care/interactions",
+        headers=auth_headers,
+        json={
+            "intent": "wellness_help",
+            "user_message": "What if I am having headache and bloating?",
+            "consent_granted": False,
+        },
+    )
+    assert result.status_code == 200, result.text
+    data = result.json()
+    assert data["is_ai_generated"] is use_fake_groq
+    text = data["response_text"].lower()
+    assert "headache" in text and "bloating" in text
+    if provider_client is not None:
+        payload = json.loads(
+            provider_client.chat.completions.create.await_args.kwargs["messages"][1]["content"]
+        )
+        assert payload["topic"] == "symptom"
+        assert "recent_logs" not in payload["context"]
+        assert "recent_symptoms" not in payload["facts"]

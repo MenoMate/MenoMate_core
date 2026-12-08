@@ -6,6 +6,12 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+class DailyImpact(str, Enum):
+    none = "none"
+    some = "some"
+    major = "major"
+
+
 class FlowEnum(str, Enum):
     none = "none"
     spotting = "spotting"
@@ -105,6 +111,7 @@ class DailyLogCreate(BaseModel):
     pain: Optional[int] = Field(default=None, ge=0, le=10, description="Overall pain/cramp level 0 to 10, or null when not provided")
     # Multi-select: null/[] = no mood logged. Stored as JSON text.
     mood: Optional[List[MoodEnum]] = Field(default=None, description="Selected moods; null or empty when not logged")
+    daily_impact: Optional[DailyImpact] = None
     discharge: Optional[DischargeEnum] = None
     flow: Optional[FlowEnum] = None
     symptoms: List[SymptomItem] = Field(default_factory=list, description="Child symptom records")
@@ -125,6 +132,7 @@ class DailyLogCreate(BaseModel):
 class DailyLogUpdate(BaseModel):
     pain: Optional[int] = Field(default=None, ge=0, le=10)
     mood: Optional[List[MoodEnum]] = None
+    daily_impact: Optional[DailyImpact] = None
     discharge: Optional[DischargeEnum] = None
     flow: Optional[FlowEnum] = None
     symptoms: Optional[List[SymptomItem]] = None
@@ -147,6 +155,7 @@ class DailyLogResponse(BaseModel):
     user_id: uuid.UUID
     log_date: date
     pain: Optional[int]
+    daily_impact: Optional[DailyImpact] = None
     mood: Optional[List[str]] = None
     discharge: Optional[str] = None
     flow: Optional[str] = None
