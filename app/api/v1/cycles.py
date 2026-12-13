@@ -1,8 +1,8 @@
 import uuid
 from datetime import date, timedelta
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import desc, select
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import delete, desc, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +10,7 @@ from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.cycle import Cycle
 from app.models.profile import Profile
+from app.models.prediction_ledger import PredictionLedger
 from app.schemas.cycle import (
     CurrentCycleResponse,
     CycleCreate,
@@ -301,6 +302,48 @@ async def create_cycle(
     return _to_cycle_response(cycle)
 
 
+async def _repair_ledger_after_start_correction(db, user_id, old_start):
+    # A removed start cannot anchor a valid forecast. Retarget forecasts
+    # that used it as the observed outcome to the next remaining start.
+    await db.flush()
+    scope = PredictionLedger.user_id == user_id
+    await db.execute(delete(PredictionLedger).where(scope, PredictionLedger.basis_start == old_start))
+    affected = await db.scalars(
+        select(PredictionLedger).where(scope, PredictionLedger.resolved_actual_start == old_start)
+    )
+    entries = affected.all()
+    if not entries:
+        return
+    starts = (await db.scalars(
+        select(Cycle.period_start).where(Cycle.user_id == user_id).order_by(Cycle.period_start)
+    )).all()
+    for entry in entries:
+        actual = next((start for start in starts if start > entry.basis_start), None)
+        entry.resolved_actual_start = actual
+        entry.error_days = (
+            (actual - entry.predicted_next_period).days
+            if actual is not None and entry.predicted_next_period is not None else None
+        )
+
+
+@router.delete("/{cycle_id}", status_code=204, summary="Remove a recorded period")
+async def delete_cycle(
+    cycle_id: int,
+    current_user_id: uuid.UUID = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    cycle = await db.scalar(
+        select(Cycle).where(Cycle.id == cycle_id, Cycle.user_id == current_user_id)
+    )
+    if cycle is None:
+        raise HTTPException(status_code=404, detail="Cycle period not found")
+    old_start = cycle.period_start
+    await db.delete(cycle)
+    await _repair_ledger_after_start_correction(db, current_user_id, old_start)
+    await db.commit()
+    return Response(status_code=204)
+
+
 @router.patch(
     "/{cycle_id}",
     response_model=CycleResponse,
@@ -323,7 +366,10 @@ async def update_cycle(
     if not cycle:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cycle period not found")
 
+    old_start = cycle.period_start
     fields_set = payload.model_fields_set
+    if "period_start" in fields_set and payload.period_start is None:
+        raise HTTPException(status_code=422, detail="period_start is required")
 
     new_start = payload.period_start if "period_start" in fields_set else cycle.period_start
     new_end = payload.period_end if "period_end" in fields_set else cycle.period_end
@@ -373,6 +419,8 @@ async def update_cycle(
         cycle.period_end = payload.period_end
 
     try:
+        if cycle.period_start != old_start:
+            await _repair_ledger_after_start_correction(db, current_user_id, old_start)
         await db.commit()
         await db.refresh(cycle)
     except IntegrityError:

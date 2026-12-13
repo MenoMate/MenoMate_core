@@ -6,7 +6,7 @@ values, API responses are byte-identical to uninstrumented behavior,
 non-predictions record nothing, and new starts resolve open entries with
 correct signed errors.
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from httpx import AsyncClient
@@ -40,7 +40,7 @@ async def _log_period(client, headers, start, end=None):
 async def test_served_prediction_recorded_with_exact_values(
     async_client: AsyncClient, auth_headers: dict
 ):
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
     p1_start = today - timedelta(days=32)
     p2_start = today - timedelta(days=4)
     await _log_period(async_client, auth_headers, p1_start, today - timedelta(days=28))
@@ -78,7 +78,7 @@ async def test_served_prediction_recorded_with_exact_values(
 async def test_basis_usual_recorded_exactly_as_served(
     async_client: AsyncClient, auth_headers: dict
 ):
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
     res = await async_client.patch(
         "/api/v1/profile", headers=auth_headers, json={"usual_cycle_days": 30}
     )
@@ -103,7 +103,7 @@ async def test_basis_usual_recorded_exactly_as_served(
 async def test_response_shape_has_no_ledger_keys(
     async_client: AsyncClient, auth_headers: dict
 ):
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
     await _log_period(
         async_client, auth_headers, today - timedelta(days=32), today - timedelta(days=28)
     )
@@ -131,13 +131,13 @@ async def test_no_ledger_without_model_prediction(
     res = await async_client.post(
         "/api/v1/cycles",
         headers=auth_headers,
-        json={"period_start": str(date.today() + timedelta(days=1))},
+        json={"period_start": str(datetime.now(timezone.utc).date() + timedelta(days=1))},
     )
     assert res.status_code == 201, res.text
     res = await async_client.get("/api/v1/summary/current", headers=auth_headers)
     # Display-only user override: served as high-confidence upcoming date.
     assert res.json()["prediction_confidence"] == "high"
-    assert res.json()["predicted_next_period"] == str(date.today() + timedelta(days=1))
+    assert res.json()["predicted_next_period"] == str(datetime.now(timezone.utc).date() + timedelta(days=1))
     assert await _rows() == []
 
 
@@ -145,7 +145,7 @@ async def test_no_ledger_without_model_prediction(
 async def test_new_start_resolves_open_entry(
     async_client: AsyncClient, auth_headers: dict
 ):
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
     p1_start = today - timedelta(days=64)
     p2_start = today - timedelta(days=36)
     await _log_period(async_client, auth_headers, p1_start, p1_start + timedelta(days=4))
@@ -174,7 +174,7 @@ async def test_new_start_resolves_all_open_entries(
     from app.services.prediction_ledger import resolve_for_new_start
     from conftest import test_async_session
 
-    today = date.today()
+    today = datetime.now(timezone.utc).date()
     p1_start = today - timedelta(days=92)
     p2_start = today - timedelta(days=64)
     await _log_period(async_client, auth_headers, p1_start, p1_start + timedelta(days=4))
