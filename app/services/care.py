@@ -366,9 +366,6 @@ async def handle_care_interaction(
     else:
         effective_categories = server_categories if server_granted else []
 
-    if not CARE_WEARABLE_VALIDATED:
-        effective_categories = [c for c in effective_categories if c != "device_history"]
-
     llm_context, llm_facts = apply_care_consent_filter(
         context,
         composed.facts,
