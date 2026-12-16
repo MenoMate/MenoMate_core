@@ -70,7 +70,7 @@ pytest -q
 pytest -q -p no:cacheprovider
 ```
 
-Current validation: **373 collected, 373 passed, 0 failed, 0 skipped/errors** (`pytest.ini`: `testpaths = tests`, `asyncio_mode = auto`). Tests use in-memory sqlite + frozen clocks; they never touch Supabase. Run the suite before every review; do not modify tests to hit a target count.
+Use `pytest --collect-only -q` for the test inventory of the current checkout. The suite uses the local SQLite test harness. Record the result and revision when running `pytest -q` for review.
 
 Useful slices: `pytest tests/test_cycles.py -q`, `pytest tests/test_care_topics.py -q`, `pytest --collect-only -q`.
 

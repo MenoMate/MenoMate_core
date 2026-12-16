@@ -78,8 +78,8 @@ The current production service was deployed this way from `main` (`0baa5e7`); th
 After any manual deploy, verify in order:
 
 1. `GET /health` → 200 `{"status": "healthy", ...}`.
-2. `GET /docs` → Swagger UI loads; spot-check `/openapi.json` paths (29 API v1 paths expected).
-3. Authenticated smoke calls with a real Supabase token: `GET /api/v1/auth/me`, `GET /api/v1/profile`, `GET /api/v1/cycles/current`, `GET /api/v1/summary/current`, `POST /api/v1/care/interactions` (small `user_message`).
+2. Open `/docs` and spot-check `/openapi.json` against the routes expected for the deployed revision.
+3. With a synthetic account, check authenticated profile and cycle reads, an inclusive daily-log range, Care consent and a Care interaction. Confirm the records and response match that account.
 4. Confirm `AUTO_CREATE_TABLES=false` in the service env and that no migration ran as part of the deploy.
 5. Record the deployed commit hash; roll back by redeploying the prior known-good commit if health/smoke fails.
 
@@ -90,6 +90,6 @@ After any manual deploy, verify in order:
 
 ## 11. Database migration responsibility
 
-- A human owns migrations: backup/snapshot, rehearse on a staging clone, apply missing `migrations/` files in order in the Supabase SQL editor, verify agreement with `supabase_initial_schema.sql`, then deploy/verify the backend.
+- Take a backup, rehearse on staging, and apply the missing migrations in order for the target database. Verify the combined baseline and migration result using the [database guide](database-and-migrations.md), then deploy and verify the backend.
 - Never enable ORM DDL in production to "fix" a missing table; never edit an already-applied migration in place; never apply reproductive/health migrations to reinterpret legacy selections (e.g. no backfill from `health_contexts.pregnancy_context` into `pregnancy_contexts`).
 - The repo cannot report the live database baseline — confirm it against Supabase before scheduling migration work.
