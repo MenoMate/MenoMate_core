@@ -2,8 +2,6 @@
 
 The central API and domain engine for **MenoMate** — an intelligent, privacy-first women's health and wellness platform. Built with **FastAPI**, **SQLAlchemy**, and **Supabase (PostgreSQL + Auth)**, this service manages cycle predictions, daily health logs, health history, deterministic therapy policy, and AI-assisted care workflows.
 
-The [software handoff](https://github.com/MenoMate/menomate-mobile/blob/new/docs/software-handoff.md) documents the Core and mobile design, implementation history, demo scenarios, and verification status.
-
 ---
 
 ## 1. System Overview
@@ -64,7 +62,7 @@ MenoMate Core acts as the single authoritative backend and database access layer
 ### B. Therapy Policy & Physical Safety
 - **Recommendation cap** — Core bounds recommendations with `MAX_POLICY_TEMP_CELSIUS = 44.0 °C`. The current DRV8833 firmware accepts targets through **42 °C** and trips at a **43 °C** NTC reading in normal heat mode.
 - **Deterministic scaling** — The logged pain score selects a recommendation band. The thermal sensitivity setting adjusts the suggested temperature within that band.
-- **Session evidence** — Saved session settings, duration and optional feedback can inform Care when the relevant consent is granted and the server supports that path. Physical validation is tracked in the [hardware handoff](https://github.com/MenoMate/Firmware/blob/main/docs/hardware-handoff.md).
+- **Session evidence** — Saved session settings, duration and optional feedback can inform Care when the relevant consent is granted and the server supports that path.
 
 ### C. Contextual Care & Triage Engine
 - **Red-flag handling** — Care checks incoming messages for configured urgent symptom patterns before provider generation.
