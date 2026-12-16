@@ -2,6 +2,8 @@
 
 The central API and domain engine for **MenoMate** — an intelligent, privacy-first women's health and wellness platform. Built with **FastAPI**, **SQLAlchemy**, and **Supabase (PostgreSQL + Auth)**, this service manages cycle predictions, daily health logs, health history, deterministic therapy policy, and AI-assisted care workflows.
 
+The [software handoff](https://github.com/MenoMate/menomate-mobile/blob/new/docs/software-handoff.md) documents the Core and mobile design, implementation history, demo scenarios, and verification status.
+
 ---
 
 ## 1. System Overview
@@ -11,7 +13,7 @@ MenoMate Core acts as the single authoritative backend and database access layer
 ### Key Capabilities
 - **Authoritative Cycle Prediction**: Robust Weighted Moving Average (`robust_wma_v1`) with MAD outlier trimming, variability tracking, and strict observational training.
 - **Offline-First Synchronization Target**: Idempotent REST endpoints with natural keys `(user_id, log_date)` supporting seamless multi-device and offline sync.
-- **Therapy policy** — The backend calculates bounded recommendation values. The current mobile build disables wearable actuation during hardware validation.
+- **Therapy policy and history** — Core calculates bounded recommendations and stores sessions explicitly saved by signed-in users. The app talks directly to the wearable over BLE.
 - **Contextual Care & Triage**: Intelligent assistant orchestration integrating symptom context, red-flag emergency triage, and Groq LLM inference with deterministic fallback.
 - **Reproductive modules** — Fertility and pregnancy development is dormant by design. The repository retains these modules alongside reproductive-aging context.
 - **Strict Timezone Semantics**: User-local calendar dates (`DATE`) cleanly separated from UTC timestamps (`TIMESTAMPTZ`).
@@ -44,7 +46,7 @@ MenoMate Core acts as the single authoritative backend and database access layer
 ```
 
 ### Architectural Boundaries
-1. **Care and therapy policy** — The assistant provides guidance. A separate deterministic service computes therapy recommendations.
+1. **Care and therapy policy** — The assistant provides guidance and a separate deterministic service computes therapy recommendations. Device commands originate from user controls in the mobile app. The firmware enforces its own limits.
 2. **Cycle forecasts** — Core computes predictions and phase values. Mobile caches them and derives observed statistics from local records.
 3. **Database access** — FastAPI mediates app access to PostgreSQL. User-owned routes use the authenticated user ID.
 
@@ -60,9 +62,9 @@ MenoMate Core acts as the single authoritative backend and database access layer
 - **Prediction ledger** — Eligible forecasts are recorded in `prediction_ledger` and evaluated against later observed period starts.
 
 ### B. Therapy Policy & Physical Safety
-- **Software Thermal Cap**: Recommendations strictly enforce `MAX_POLICY_TEMP_CELSIUS = 44.0 °C`.
+- **Recommendation cap** — Core bounds recommendations with `MAX_POLICY_TEMP_CELSIUS = 44.0 °C`. The current DRV8833 firmware accepts targets through **42 °C** and trips at a **43 °C** NTC reading in normal heat mode.
 - **Deterministic scaling** — The logged pain score selects a recommendation band. The thermal sensitivity setting adjusts the suggested temperature within that band.
-- **Hardware status** — The software cap bounds recommendations. The wearable is undergoing redesign and physical safety validation.
+- **Session evidence** — Saved session settings, duration and optional feedback can inform Care when the relevant consent is granted and the server supports that path. Physical validation is tracked in the [hardware handoff](https://github.com/MenoMate/Firmware/blob/main/docs/hardware-handoff.md).
 
 ### C. Contextual Care & Triage Engine
 - **Red-flag handling** — Care checks incoming messages for configured urgent symptom patterns before provider generation.
@@ -87,12 +89,12 @@ Application routes are mounted under `/api/v1`. Interactive OpenAPI documentatio
 | **Profile** | `/api/v1/profile` | Preferences, units, theme, IANA timezone, birth year/month |
 | **Onboarding** | `/api/v1/onboarding` | Atomic registration of initial profile and cycle baseline |
 | **Cycles** | `/api/v1/cycles` | Period start/end dates, retrospective closures, current cycle state |
-| **Daily Logs** | `/api/v1/logs` | Daily wellness, flow, mood, symptoms, and pain scoring |
+| **Daily Logs** | `/api/v1/logs` | Daily wellness entries and date-range retrieval for synced logs |
 | **Summary** | `/api/v1/summary` | Aggregated cycle metrics, length variability, symptom trends |
 | **Health Context** | `/api/v1/health-context` | Clinical background, medical conditions, current medications |
 | **Reproductive** | `/api/v1/reproductive` | Retained fertility, pregnancy, and reproductive-aging endpoints |
 | **Devices** | `/api/v1/devices` | ESP32 wearable BLE registration and pairing state |
-| **Therapy** | `/api/v1/therapy` | Deterministic therapy recommendations and session telemetry |
+| **Therapy** | `/api/v1/therapy` | Deterministic recommendations and explicit session save and history under `/sessions` |
 | **Care** | `/api/v1/care` | Chat, insights, saved preferences, and personalization consent |
 | **System** | `/`, `/health` | Public service information and liveness check |
 
