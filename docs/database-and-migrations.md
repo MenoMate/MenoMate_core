@@ -1,13 +1,13 @@
 # MenoMate Database and Migrations
 
-Current-state reference for the production PostgreSQL/Supabase schema on `main`. Sources of truth: `app/models/*` (columns), `supabase_initial_schema.sql` (fresh DDL), `migrations/` (existing-DB deltas). Keep all three agreeing.
+This reference describes the PostgreSQL/Supabase schema defined by the models, baseline SQL, and numbered migrations. Verify the applied migrations on the target database separately.
 
 ## 1. Architecture
 
 - **Supabase PostgreSQL** is the only production database. The backend opens one async engine (`app/db/session.py`, `postgresql+asyncpg`) over a single privileged role (postgres/service_role, which bypasses RLS).
 - **Primary isolation is application-level:** every query filters on the JWT `sub` (`WHERE user_id == current_user_id`; singleton reads by `user_id == sub`; id-addressed writes add `AND id == path_id` and return 404 on miss). No route trusts a client-supplied `user_id`.
-- **RLS is defense-in-depth (default-deny):** `ENABLE ROW LEVEL SECURITY` with **no permissive policies** on all 13 app tables. Direct PostgREST/anon access is denied; the privileged backend connection is unaffected. Do NOT add `USING (auth.uid() = user_id)` policies (dead code at best, a PostgREST hole at worst — `auth.uid()` is NULL for backend traffic) and do NOT use `FORCE ROW LEVEL SECURITY` (blocks the backend itself). Rationale is documented in `supabase_initial_schema.sql` §11 and each migration header.
-- **Ownership root:** `profiles.user_id` (= `auth.users.id`). All user tables FK to it `ON DELETE CASCADE`, so `DELETE /api/v1/profile` erases all user rows (GDPR path). `symptom_logs` is owned transitively via `daily_logs`.
+- **RLS** is enabled on the baseline tables without permissive policies. Migrations `0010` and `0011` define owner-scoped policies for Care memories and consent. Check both the baseline and migration policies when verifying a database.
+- **Ownership root** is `profiles.user_id`, corresponding to `auth.users.id`. The profile deletion endpoint removes application records. Account deletion also removes the Supabase Auth identity and relies on the `auth.users` to `profiles` cascade. `symptom_logs` is owned through `daily_logs`.
 - **Tests** run on in-memory sqlite via `Base.metadata.create_all` (`tests/conftest.py`); they never touch Supabase.
 
 ## 2. Tables
@@ -27,6 +27,10 @@ Current-state reference for the production PostgreSQL/Supabase schema on `main`.
 | `fertility_observations` | One row per (user, date, type); `UNIQUE(user_id, observation_date, observation_type)`, indexes `(user_id)`, `(user_id, observation_date)` | `observation_date DATE` (user-local, ≤ today), `observation_type` (`lh_test`/`bbt`/`cervical_mucus`), exactly-one value column (`lh_result` / `bbt_celsius` NUMERIC(4,2) 35.00–42.00 / `mucus_category`), `recorded_at` TIMESTAMPTZ, `source` (`manual`/`imported`), `note`. No confidence/method/window (those belong to estimates). |
 | `pregnancy_contexts` | Singleton per user that ever entered mode (`user_id` PK); absence = never entered | `is_active` (false = history retained, mode off), `dating_source` (`lmp`/`ultrasound`/`clinician`/`unknown`), verbatim `estimated_due_date`, `lmp_date` (only with `lmp` source), `confirmation_date`, `dating_note`. CHECKs enforce source vocabulary, EDD-requires-known-source, LMP-source pairing, and date ordering. |
 | `reproductive_aging_contexts` | Singleton per user that ever recorded context (`user_id` PK); absence/NULL = no context | `notes` TEXT (verbatim ≤2000 at API layer). No enums, no dates, no staging/diagnosis columns by design. |
+| `care_memories` | User-owned memories with a unique `(user_id, category, key)` | `value`, `source`, `is_active`, timestamps. Added in `0010`. |
+| `care_consents` | At most one row per user (`user_id` PK) | `consent_granted`, `allowed_categories`, `consent_version`, `updated_at`, `revoked_at`. Added in `0011`. |
+
+The daily log includes nullable `daily_impact`. Migration `0010` also adds structured session status and feedback fields to `therapy_sessions`.
 
 ## 3. Important relationships
 
@@ -37,6 +41,7 @@ auth.users.id ── profiles.user_id (PK)
                       ├── health_contexts (singleton) / health_conditions / medications
                       ├── fertility_observations
                       ├── pregnancy_contexts (singleton)
+                      ├── care_memories / care_consents (singleton consent)
                       └── reproductive_aging_contexts (singleton)
 daily_logs.id ── symptom_logs.daily_log_id
 devices.id ── therapy_sessions.device_id (SET NULL on unpair)
@@ -81,9 +86,9 @@ Note: `0003` does not mention the health tables (they did not exist yet); `0004`
 ## 7. Fresh database setup
 
 1. Create a fresh Supabase project.
-2. Execute the entire `supabase_initial_schema.sql` in the Supabase SQL editor (it is the canonical DDL covering all 13 tables + RLS; §§1–11).
-3. Keep `AUTO_CREATE_TABLES=false`; the app must not DDL a fresh production database.
-4. Verify tables + RLS (no policies) and smoke-test `/health` + an authenticated call.
+2. Execute `supabase_initial_schema.sql` in the Supabase SQL editor. This baseline includes `daily_impact`.
+3. Apply `0010_care_personalization_v1.sql` and `0011_care_consent_v1.sql` in that order for the session extensions and Care tables and policies. Check the resulting schema against `0012_daily_log_daily_impact.sql`. The baseline already contains its field and constraint.
+4. Keep `AUTO_CREATE_TABLES=false`. Verify the tables, account-deletion cascade, and RLS against the baseline and migrations. Smoke-test `/health` and authenticated daily-log and Care consent calls.
 
 ## 8. Existing database migration procedure
 

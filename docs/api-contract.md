@@ -7,7 +7,7 @@ Conventions (apply to every domain unless stated):
 - Auth: `Authorization: Bearer <Supabase access token>` required → 401 when missing/invalid. Ownership is the JWT `sub` UUID; request bodies must not contain `user_id` (extra keys ignored).
 - Cross-user id access → 404 (no existence leak). Validation: Pydantic shape → 422; domain rules (overlap, future-date, joint-null) → 400; true conflicts (device claim, pregnancy provenance downgrade, observation date clash on PATCH) → 409.
 - DATE fields are user-local calendar dates (`YYYY-MM-DD`, never UTC-shifted); instants are UTC `TIMESTAMPTZ`.
-- Actual surface: 29 API v1 paths / 47 API v1 operations (+ `GET /`, `GET /health`).
+- Use `/openapi.json` on the target build to verify registered paths and operations.
 
 ## Health / root (no auth)
 
@@ -29,6 +29,13 @@ Conventions (apply to every domain unless stated):
 | GET | `/api/v1/profile` | — | `user_id`, `name`, usuals, `timezone`, paired `birth_year`/`birth_month` | Owner only |
 | PATCH | `/api/v1/profile` | `name`, `usual_cycle_days` 20–45, `usual_period_days` 1–12, IANA `timezone` ≤64, paired birth fields | Updated profile | Birth fields set/cleared together; timezone validated by `ZoneInfo` |
 | DELETE | `/api/v1/profile` | — | 204 (PostgreSQL rows only, not the Supabase Auth user) | Cascades all user rows (GDPR erasure path) |
+
+## Account data
+
+| Method | Path | Contract |
+| --- | --- | --- |
+| GET | `/api/v1/account/export` | Export the signed-in user's saved application records as JSON. |
+| DELETE | `/api/v1/account` | Delete the signed-in Supabase Auth account and return 204. Requires a server-side service role and the database cascade from `auth.users` to `profiles`. |
 
 ## Onboarding
 
@@ -57,10 +64,12 @@ Full-day upsert keyed on `(user_id, log_date)`; omitted `log_date` defaults to u
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/api/v1/symptoms` | None (public catalogue) | Static `SUPPORTED_SYMPTOMS` metadata (11 ids; no LH/BBT/mucus types). |
-| GET | `/api/v1/logs` | Required | List own logs (range filters). |
-| POST | `/api/v1/logs` | Required | Full-day upsert (200): `log_date`, `pain` (nullable; NULL = not provided, 0 = explicit no pain), multi-select `mood` (JSON-array TEXT), `discharge` volume scale, `flow`, `notes`, symptoms. |
+| GET | `/api/v1/logs` | Required | List own logs. Optional `start_date` and `end_date` are inclusive. A reversed range returns 422. |
+| POST | `/api/v1/logs` | Required | Full-day upsert (200) with `log_date`, nullable `pain`, multi-select `mood`, `discharge`, `flow`, `notes`, symptoms, and optional `daily_impact`. |
 | GET | `/api/v1/logs/{log_date}` | Required | Fetch one day (null when absent). |
 | PATCH | `/api/v1/logs/{log_id}` | Required | Partial with explicit-null clearing. Cross-user id → 404. |
+
+`daily_impact` accepts `none`, `some`, or `major`. Omission preserves the stored value and explicit `null` clears it. A pain score of zero is recorded as explicit no pain.
 
 `discharge` is a generic volume scale, distinct from the fertility `mucus_category` taxonomy. Symptom taxonomy is fixed; free text only in `notes`.
 
@@ -151,4 +160,13 @@ Deterministic policy only (`therapy_policy.py`); 44.0 °C ceiling enforced at AP
 |---|---|---|---|---|
 | POST | `/api/v1/care/interactions` | `intent` (10-value enum incl. `cycle_insight`, `therapy_recommendation`, `other`; default `wellness_help`), `user_message?` ≤500, `recent_turns[]` transient (`role: user\|care`, `text` ≤500, `topic?`) | `intent`, `response_text`, `is_ai_generated`, `tier` (`info`/`advisory`/`urgent`), `actions[]` (`{id, label}` deterministic), `disclaimer`, `therapy_profile?` (`GENTLE`/`MODERATE`/`STRONG` or null) | JWT required. Pipeline: context builder → deterministic triage (out-of-scope / diagnosis / medication frames; red-flag escalation) → Groq LLM optional (unset key → mock) → composer guards (explained-text/followup validation, therapy-profile cross-check, hardware-field block) → advisory text. Model never chooses actions; `recent_turns` never persisted. |
 
-Safety: deterministic decisions are never contradicted by the model; temperature/PWM/GPIO/BLE/motor fields are forbidden in model output; only backend-defined profile names may pass. Output never diagnoses and never controls hardware.
+### Care insights, consent, and memories
+
+| Method | Path | Contract |
+| --- | --- | --- |
+| GET | `/api/v1/care/insights` | Return eligible saved-record insights for the signed-in user. |
+| GET, PUT | `/api/v1/care/consent` | Read or replace the signed-in user's saved-record sharing consent and selected categories. |
+| GET, POST | `/api/v1/care/memories` | List or upsert the signed-in user's saved Care memories. |
+| PATCH, DELETE | `/api/v1/care/memories/{memory_id}` | Update or delete a memory owned by the signed-in user. |
+
+Care applies deterministic safety decisions and checks the stored consent before sharing eligible saved records. Wearable commands originate in the mobile device controls and travel over local BLE.
