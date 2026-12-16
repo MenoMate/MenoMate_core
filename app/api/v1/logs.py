@@ -10,14 +10,12 @@ from sqlalchemy.orm import selectinload
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.daily_log import DailyLog
-from app.models.profile import Profile
 from app.models.symptom_log import SymptomLog
 from app.schemas.daily_log import (
     SUPPORTED_SYMPTOMS,
     DailyLogCreate,
     DailyLogResponse,
     DailyLogUpdate,
-    SymptomItem,
     SymptomMeta,
     encode_moods,
 )

@@ -21,7 +21,6 @@ from datetime import date, timedelta
 from typing import Callable, List, Optional
 
 from app.services.cycle_calculator import predict_next_cycle
-from app.services.prediction_ledger import BASELINE_METHOD
 
 # Predictor signature: observed intervals (oldest..newest) + optional usual
 # baseline -> predicted next cycle length in days, or None (no prediction).
@@ -139,8 +138,3 @@ def summarize(points: List[BacktestPoint]) -> BacktestMetrics:
         within_1=sum(1 for e in errors if abs(e) <= 1) / n,
         within_2=sum(1 for e in errors if abs(e) <= 2) / n,
     )
-
-
-def baseline_method() -> str:
-    """Ledger/harness label identifying the frozen production baseline."""
-    return BASELINE_METHOD

@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.device import Device
-from app.models.profile import Profile
 from app.schemas.device import DeviceCreate, DeviceResponse
 
 from app.services.profile import get_or_create_profile

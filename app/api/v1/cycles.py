@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.cycle import Cycle
-from app.models.profile import Profile
 from app.models.prediction_ledger import PredictionLedger
 from app.schemas.cycle import (
     CurrentCycleResponse,
