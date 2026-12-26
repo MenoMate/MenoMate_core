@@ -143,7 +143,7 @@ pip install -r requirements.txt
 
 # 4. Configure environment
 cp .env.example .env
-# Set the values described in Environment Variables below
+# Set the values listed in .env.example (see docs/deployment.md#6-environment-variables)
 ```
 
 Initialize PostgreSQL using the schema and migration instructions above. Keep `.env`, database credentials, JWT signing secrets, and provider keys out of version control.
