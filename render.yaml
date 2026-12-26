@@ -21,6 +21,8 @@ services:
         sync: false
       - key: SUPABASE_JWKS_URL
         sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
       - key: ALLOWED_ORIGINS
         value: ""
       - key: AUTO_CREATE_TABLES

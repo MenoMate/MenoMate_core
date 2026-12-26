@@ -82,7 +82,7 @@ Useful slices: `pytest tests/test_cycles.py -q`, `pytest tests/test_care_topics.
 4. Verify `/health` + `/docs` locally; exercise new routes with a Supabase JWT (401/404/422/409 semantics per `api-contract.md`).
 5. `git diff --stat` + `git diff --name-only` to confirm scope; open a review; merge only after green tests.
 
-`scratch/` holds throwaway manual probes — never import it from `app/` or `tests/`.
+Keep throwaway manual probes outside `app/` and `tests/` and never commit them.
 
 ## 10. Branch workflow
 
@@ -123,7 +123,7 @@ Recommended: `feature branch → implementation → tests → review → merge`.
 
 ## 15. How to add a migration
 
-1. Pick the next `NNNN_` number after the current max (`0009` today); use a descriptive suffix.
+1. Pick the next `NNNN_` number after the current max (`0012` at last review); use a descriptive suffix.
 2. Make it additive + idempotent (`IF NOT EXISTS`), no backfill, no data rewrite, no existing-column semantic change unless explicitly reviewed.
 3. Create new tables with indexes + default-deny RLS (`ENABLE ROW LEVEL SECURITY`, no policies) in the same file; document why in the header comment.
 4. Keep `supabase_initial_schema.sql` agreeing; rehearse on a staging clone (backup first); record rollback as `DROP TABLE IF EXISTS …` in reverse order.
