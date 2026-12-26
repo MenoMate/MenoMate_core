@@ -18,10 +18,6 @@ MenoMate Core acts as the single authoritative backend and database access layer
 
 ---
 
-## Account data controls
-
-`GET /api/v1/account/export` returns user-owned application records as JSON. `DELETE /api/v1/account` hard-deletes the authenticated Supabase Auth user. Configure `SUPABASE_SERVICE_ROLE_KEY` only on Core to enable deletion. The production `profiles.user_id` foreign key to `auth.users(id)` must use `ON DELETE CASCADE` so removal deletes the user's application records in the same operation. Confirm this on the target database and use a synthetic account for the first live check. No live configuration is changed by this patch.
-
 ## 2. Architecture & Boundaries
 
 ```text
@@ -84,7 +80,7 @@ Application routes are mounted under `/api/v1`. Interactive OpenAPI documentatio
 | Domain | Base Path | Core Responsibilities |
 | :--- | :--- | :--- |
 | **Auth** | `/api/v1/auth` | User identity validation and token inspection (`/me`) |
-| **Account** | `/api/v1/account` | User data export (`GET /export`) and account deletion (`DELETE /`) |
+| **Account** | `/api/v1/account` | JSON data export (`GET /export`) and hard account deletion (`DELETE /`; requires backend `SUPABASE_SERVICE_ROLE_KEY` and `ON DELETE CASCADE` from `auth.users(id)` to `profiles.user_id`) |
 | **Profile** | `/api/v1/profile` | Preferences, units, theme, IANA timezone, birth year/month |
 | **Onboarding** | `/api/v1/onboarding` | Atomic registration of initial profile and cycle baseline |
 | **Cycles** | `/api/v1/cycles` | Period start/end dates, retrospective closures, current cycle state |
@@ -97,6 +93,8 @@ Application routes are mounted under `/api/v1`. Interactive OpenAPI documentatio
 | **Therapy** | `/api/v1/therapy` | Deterministic recommendations and explicit session save and history under `/sessions` |
 | **Care** | `/api/v1/care` | Chat, insights, saved preferences, and personalization consent |
 | **System** | `/`, `/health` | Public service information and liveness check |
+
+**Related docs:** [API contract](docs/api-contract.md) · [Backend development](docs/backend-development.md) · [Database & migrations](docs/database-and-migrations.md) · [Deployment](docs/deployment.md) · [Historical reproductive contract](docs/reproductive-backend-contract.md)
 
 ---
 
