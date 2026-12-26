@@ -6,7 +6,7 @@ Actual current deployment model for the production backend on `main`. Nothing he
 
 - One **Web Service** (`menomate-core`, `runtime: python`) built from this repo.
 - Stateless FastAPI (`uvicorn app.main:app`) + external **Supabase PostgreSQL** (data) + Supabase Auth (JWT issuance/verification) + optional Groq LLM (Care only).
-- No workers, no cron, no scheduler, no firmware targets in this repo. Local-notification scheduling is planned, not built.
+- No workers, no cron, no scheduler, no firmware targets in this repo. Local-notification scheduling lives on-device in `menomate-mobile`.
 - The Flutter app talks to the service over HTTPS with Supabase JWTs; browsers never talk to it directly (CORS is restrictive in production).
 
 ## 2. `render.yaml`
@@ -47,6 +47,7 @@ Set secrets in the Render dashboard (`sync: false` in `render.yaml`); never comm
 | `SUPABASE_URL` | Secret (`sync: false`) | Project URL; feeds JWKS + issuer check |
 | `SUPABASE_JWT_SECRET` | Secret (`sync: false`) | Only for legacy HS256; omit with asymmetric signing |
 | `SUPABASE_JWKS_URL` | Secret (`sync: false`) | Optional override; derived from `SUPABASE_URL` by default |
+| `SUPABASE_SERVICE_ROLE_KEY` | Secret (`sync: false`) | Optional for normal operation; required for `DELETE /api/v1/account` (returns `503` when unset). Backend only. |
 | `ALLOWED_ORIGINS` | `""` | Restrictive; the Flutter app needs no browser CORS. Never pair `*` with credentials. |
 | `AUTO_CREATE_TABLES` | `"false"` | Production must keep `false`; schema comes from SQL files |
 | `GROQ_API_KEY` | Secret (`sync: false`) | Care LLM; unset → deterministic mock provider |
@@ -71,7 +72,7 @@ Production keeps `AUTO_CREATE_TABLES=false` (also the code default). Consequence
 3. Confirm the service reports healthy before announcing availability.
 4. Database changes are a separate manual step (see §10) — deploys never run migrations.
 
-The current production service was deployed this way from `main` (`0baa5e7`); this document does not trigger any further deploy.
+An earlier production snapshot was deployed this way from `main` (`0baa5e7`); confirm the active Render commit in the dashboard before relying on that SHA. This document does not trigger any further deploy.
 
 ## 9. Production verification
 

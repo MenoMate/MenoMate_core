@@ -13,14 +13,10 @@ MenoMate Core acts as the single authoritative backend and database access layer
 - **Offline-First Synchronization Target**: Idempotent REST endpoints with natural keys `(user_id, log_date)` supporting seamless multi-device and offline sync.
 - **Therapy policy and history** — Core calculates bounded recommendations and stores sessions explicitly saved by signed-in users. The app talks directly to the wearable over BLE.
 - **Contextual Care & Triage**: Intelligent assistant orchestration integrating symptom context, red-flag emergency triage, and Groq LLM inference with deterministic fallback.
-- **Reproductive modules** — Fertility and pregnancy development is dormant by design. The repository retains these modules alongside reproductive-aging context.
+- **Reproductive modules** — Fertility, pregnancy, and reproductive-aging modules are implemented in Core/mobile but outside active demo navigation (parked for future development).
 - **Strict Timezone Semantics**: User-local calendar dates (`DATE`) cleanly separated from UTC timestamps (`TIMESTAMPTZ`).
 
 ---
-
-## Account data controls
-
-`GET /api/v1/account/export` returns user-owned application records as JSON. `DELETE /api/v1/account` hard-deletes the authenticated Supabase Auth user. Configure `SUPABASE_SERVICE_ROLE_KEY` only on Core to enable deletion. The production `profiles.user_id` foreign key to `auth.users(id)` must use `ON DELETE CASCADE` so removal deletes the user's application records in the same operation. Confirm this on the target database and use a synthetic account for the first live check. No live configuration is changed by this patch.
 
 ## 2. Architecture & Boundaries
 
@@ -84,10 +80,12 @@ Application routes are mounted under `/api/v1`. Interactive OpenAPI documentatio
 | Domain | Base Path | Core Responsibilities |
 | :--- | :--- | :--- |
 | **Auth** | `/api/v1/auth` | User identity validation and token inspection (`/me`) |
+| **Account** | `/api/v1/account` | JSON data export (`GET /export`) and hard account deletion (`DELETE /`; requires backend `SUPABASE_SERVICE_ROLE_KEY` and `ON DELETE CASCADE` from `auth.users(id)` to `profiles.user_id`) |
 | **Profile** | `/api/v1/profile` | Preferences, units, theme, IANA timezone, birth year/month |
 | **Onboarding** | `/api/v1/onboarding` | Atomic registration of initial profile and cycle baseline |
 | **Cycles** | `/api/v1/cycles` | Period start/end dates, retrospective closures, current cycle state |
 | **Daily Logs** | `/api/v1/logs` | Daily wellness entries and date-range retrieval for synced logs |
+| **Symptoms** | `/api/v1/symptoms` | Public canonical symptom catalog |
 | **Summary** | `/api/v1/summary` | Aggregated cycle metrics, length variability, symptom trends |
 | **Health Context** | `/api/v1/health-context` | Clinical background, medical conditions, current medications |
 | **Reproductive** | `/api/v1/reproductive` | Retained fertility, pregnancy, and reproductive-aging endpoints |
@@ -96,12 +94,14 @@ Application routes are mounted under `/api/v1`. Interactive OpenAPI documentatio
 | **Care** | `/api/v1/care` | Chat, insights, saved preferences, and personalization consent |
 | **System** | `/`, `/health` | Public service information and liveness check |
 
+**Related docs:** See the [Documentation table](#documentation) below.
+
 ---
 
 ## 5. Database & Data Architecture
 
 - **Engine**: PostgreSQL via async SQLAlchemy and `asyncpg`.
-- For a fresh database, run the baseline schema, then apply Care migrations 0010 and 0011 in order. [Baseline schema](supabase_initial_schema.sql) · [0010 Care personalization](migrations/0010_care_personalization_v1.sql) · [0011 Care consent](migrations/0011_care_consent_v1.sql)
+- For a fresh database, run the baseline schema, then apply Care migrations 0010 and 0011 in order. (`0012` is only for existing databases created before `daily_logs.daily_impact` was added to the baseline.) [Baseline schema](supabase_initial_schema.sql) · [0010 Care personalization](migrations/0010_care_personalization_v1.sql) · [0011 Care consent](migrations/0011_care_consent_v1.sql)
 - For an existing database, apply only missing migrations in filename order. [Migrations](migrations/)
 
 ### Core Tables
@@ -143,7 +143,7 @@ pip install -r requirements.txt
 
 # 4. Configure environment
 cp .env.example .env
-# Set the values described in Environment Variables below
+# Set the values listed in .env.example (see docs/deployment.md#6-environment-variables)
 ```
 
 Initialize PostgreSQL using the schema and migration instructions above. Keep `.env`, database credentials, JWT signing secrets, and provider keys out of version control.
@@ -181,26 +181,20 @@ The test suite validates:
 
 ## 8. Deployment
 
-The repository includes Render configuration. [Render service definition](render.yaml)
+Production deploys manually on Render from `render.yaml` (`autoDeploy: false`, health check `/health`). See [docs/deployment.md](docs/deployment.md) for the full runbook and the **single canonical [environment-variable table](docs/deployment.md#6-environment-variables)** (variable names with placeholders are in [.env.example](.env.example)).
 
-- **Start Command**:
-  ```bash
-  uvicorn app.main:app --host 0.0.0.0 --port $PORT
-  ```
-- **Health Check Path**: `/health`
+## Documentation
 
-### Environment Variables
+Code, Swagger/OpenAPI (`/docs`), and tests are authoritative over archived or historical design documents.
 
-| Variable | Required | Description |
-| :--- | :---: | :--- |
-| `DATABASE_URL` | **Yes** | PostgreSQL connection URI (`postgresql+asyncpg://...`) |
-| `SUPABASE_URL` | **Yes** | Supabase project URL for JWKS discovery and token issuer checks |
-| `SUPABASE_JWT_SECRET` | *Optional* | Secret string required only when legacy symmetric `HS256` signing is used |
-| `SUPABASE_JWKS_URL` | *Optional* | Custom override for the JWKS endpoint (defaults to `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`) |
-| `ALLOWED_ORIGINS` | *Optional* | CORS allowed origins (default `*` in development, set to specific domains in production) |
-| `AUTO_CREATE_TABLES` | *Optional* | Set to `false` in production (migrations handle schema updates) |
-| `GROQ_API_KEY` | *Optional* | Server-only Groq key. Care uses deterministic replies when the key is unset. |
-| `GROQ_MODEL` | *Optional* | Model identifier (defaults to `openai/gpt-oss-120b`) |
+| Document | Purpose |
+| :--- | :--- |
+| [API contract](docs/api-contract.md) | Readable companion to Swagger (`/docs`) |
+| [Backend development](docs/backend-development.md) | Contributor rules, security boundaries, and how to add endpoints/fields/migrations |
+| [Database & migrations](docs/database-and-migrations.md) | Schema reference, fresh DB setup, and upgrade procedure |
+| [Deployment](docs/deployment.md) | Render runbook, canonical env-var table, and production verification |
+
+Historical reproductive design records live in [`docs/archive/`](docs/archive/).
 
 ---
 
