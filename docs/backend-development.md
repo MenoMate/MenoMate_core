@@ -2,77 +2,13 @@
 
 For a new team member joining the production backend on `main`. Companion docs: `../README.md` (overview), `api-contract.md` (endpoints), `database-and-migrations.md` (schema), `deployment.md` (Render).
 
-## 1. Prerequisites
+## 1. Local setup and testing
 
-- Python 3.11+ (developed on 3.12; `tzdata` in `requirements.txt` covers Windows zoneinfo).
-- A Supabase project (URL + keys) for any work touching a real database. Tests need none (in-memory sqlite).
-- Git, PowerShell (Windows) or a POSIX shell, and optionally `adb` for mobile-on-USB testing.
+For prerequisites, clone/venv setup, `.env` variables, local server startup, and test commands, see [../README.md](../README.md) and the canonical env-var table in [deployment.md §6](deployment.md#6-environment-variables). Never commit a filled `.env`.
 
-## 2. Clone / setup
-
-```bash
-git clone <MenoMate_core URL>
-cd MenoMate_core
-python -m venv .venv
-.venv\Scripts\activate          # (source .venv/bin/activate)
-pip install -r requirements.txt
-copy .env.example .env          # (cp .env.example .env) then fill Supabase values
-```
-
-Never commit the filled `.env` (it is gitignored). `.env.example` holds variable NAMES with placeholders only.
-
-## 3. Python environment
-
-- Always work inside `.venv`. Dependencies are pinned loosely in `requirements.txt` (`fastapi`, `uvicorn[standard]`, `sqlalchemy`, `asyncpg`, `pydantic`, `pydantic-settings`, `pyjwt[crypto]`, `python-dotenv`, `tzdata`, `aiosqlite`, `pytest`, `pytest-asyncio`, `httpx`, `groq`).
-- Do not change `requirements.txt` in a docs task; dependency changes need review + test runs.
-
-## 4. `.env` setup
-
-Copy `.env.example` → `.env` and set at minimum:
-
-- `DATABASE_URL` (`postgresql+asyncpg://…` for local Postgres work; tests override with sqlite automatically).
-- `SUPABASE_URL` (`https://your-project-ref.supabase.co`; feeds JWKS discovery + issuer check).
-- `SUPABASE_JWT_SECRET` only for legacy HS256; omit with asymmetric signing.
-- `GROQ_API_KEY` only to exercise the real Care LLM; unset → deterministic mock provider.
-
-Keep `AUTO_CREATE_TABLES=false` for any Postgres-backed run; use the SQL files for schema (see §9).
-
-## 5. Local server
-
-```bash
-.venv\Scripts\activate
-uvicorn app.main:app --reload --port 8000
-# (Production instead runs: uvicorn app.main:app --host 0.0.0.0 --port $PORT)
-```
-
-## 6. Swagger
-
-- Swagger UI: `http://localhost:8000/docs`
-- ReDoc: `http://localhost:8000/redoc`
-- Raw contract: `http://localhost:8000/openapi.json`
-
-Swagger is the exact machine-readable contract; `docs/api-contract.md` is the readable companion. Do not duplicate full schemas into docs by hand.
-
-## 7. Health endpoint
-
-```bash
-curl http://localhost:8000/health
-# {"status": "healthy", "service": "...", "version": "1.0.0"}
-```
-
-No auth. Render uses this as `healthCheckPath`. `/` returns `docs`/`health` pointers.
-
-## 8. Test command
-
-```bash
-pytest -q
-# Locked-down Windows checkout with read-only .pytest_cache:
-pytest -q -p no:cacheprovider
-```
-
-Use `pytest --collect-only -q` for the test inventory of the current checkout. The suite uses the local SQLite test harness. Record the result and revision when running `pytest -q` for review.
-
-Useful slices: `pytest tests/test_cycles.py -q`, `pytest tests/test_care_topics.py -q`, `pytest --collect-only -q`.
+- Swagger UI: `http://localhost:8000/docs` (machine-readable contract: `/openapi.json`; readable companion: [api-contract.md](api-contract.md)).
+- Health check: `GET /health` (unauthenticated).
+- Locked-down Windows checkouts with read-only `.pytest_cache`: run `pytest -q -p no:cacheprovider`.
 
 ## 9. Useful development workflow
 

@@ -94,7 +94,7 @@ Application routes are mounted under `/api/v1`. Interactive OpenAPI documentatio
 | **Care** | `/api/v1/care` | Chat, insights, saved preferences, and personalization consent |
 | **System** | `/`, `/health` | Public service information and liveness check |
 
-**Related docs:** [API contract](docs/api-contract.md) · [Backend development](docs/backend-development.md) · [Database & migrations](docs/database-and-migrations.md) · [Deployment](docs/deployment.md) · [Historical reproductive contract](docs/reproductive-backend-contract.md)
+**Related docs:** See the [Documentation table](#documentation) below.
 
 ---
 
@@ -181,27 +181,20 @@ The test suite validates:
 
 ## 8. Deployment
 
-The repository includes Render configuration. [Render service definition](render.yaml)
+Production deploys manually on Render from `render.yaml` (`autoDeploy: false`, health check `/health`). See [docs/deployment.md](docs/deployment.md) for the full runbook and the **single canonical [environment-variable table](docs/deployment.md#6-environment-variables)** (variable names with placeholders are in [.env.example](.env.example)).
 
-- **Start Command**:
-  ```bash
-  uvicorn app.main:app --host 0.0.0.0 --port $PORT
-  ```
-- **Health Check Path**: `/health`
+## Documentation
 
-### Environment Variables
+Code, Swagger/OpenAPI (`/docs`), and tests are authoritative over archived or historical design documents.
 
-| Variable | Required | Description |
-| :--- | :---: | :--- |
-| `DATABASE_URL` | **Yes** | PostgreSQL connection URI (`postgresql+asyncpg://...`) |
-| `SUPABASE_URL` | **Yes** | Supabase project URL for JWKS discovery and token issuer checks |
-| `SUPABASE_JWT_SECRET` | *Optional* | Secret string required only when legacy symmetric `HS256` signing is used |
-| `SUPABASE_JWKS_URL` | *Optional* | Custom override for the JWKS endpoint (defaults to `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`) |
-| `SUPABASE_SERVICE_ROLE_KEY` | *Optional* | Server-only key required for `DELETE /api/v1/account` (returns `503` when unset). Never expose to mobile clients. |
-| `ALLOWED_ORIGINS` | *Optional* | CORS allowed origins (default `*` in development, set to specific domains in production) |
-| `AUTO_CREATE_TABLES` | *Optional* | Set to `false` in production (migrations handle schema updates) |
-| `GROQ_API_KEY` | *Optional* | Server-only Groq key. Care uses deterministic replies when the key is unset. |
-| `GROQ_MODEL` | *Optional* | Model identifier (defaults to `openai/gpt-oss-120b`) |
+| Document | Purpose |
+| :--- | :--- |
+| [API contract](docs/api-contract.md) | Readable companion to Swagger (`/docs`) |
+| [Backend development](docs/backend-development.md) | Contributor rules, security boundaries, and how to add endpoints/fields/migrations |
+| [Database & migrations](docs/database-and-migrations.md) | Schema reference, fresh DB setup, and upgrade procedure |
+| [Deployment](docs/deployment.md) | Render runbook, canonical env-var table, and production verification |
+
+Historical reproductive design records live in [`docs/archive/`](docs/archive/).
 
 ---
 
